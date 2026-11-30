@@ -101,6 +101,10 @@
           </div>
         </div>
         <div class="topbar-right">
+          <span class="sync-pill" id="sync-status-pill" style="display:none;" title="Trạng thái đồng bộ dữ liệu thời gian thực (Chỉ Quản trị viên thấy)">
+            <span class="sync-dot" id="sync-status-dot"></span>
+            <span id="sync-status-text">Local</span>
+          </span>
           <button class="icon-btn" id="theme-toggle-btn" onclick="toggleDarkMode()" title="Giao diện Sáng/Tối"><i class="fa-solid fa-moon"></i></button>
           <button class="icon-btn" onclick="toggleThemeDrawer()" title="Cá nhân hóa"><i class="fa-solid fa-palette"></i></button>
 
@@ -248,7 +252,7 @@
             <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;">
               <h3><i class="fa-solid fa-clock-rotate-left"></i> Lịch sử làm bài</h3>
               <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;">
-                <select id="hist-student-filter" class="input-sm admin-only" style="display:none;" onchange="renderHistory()">
+                <select id="hist-student-filter" class="input-sm staff-only" style="display:none;" onchange="renderHistory()">
                   <option value="ALL">Tất cả học sinh</option>
                 </select>
                 <button type="button" class="btn btn-danger btn-xs admin-only" style="display:none;" onclick="adminClearAllSubmissions()">
@@ -879,7 +883,7 @@
           <span id="exam-progress-text">0/0</span>
         </div>
         <div class="progress-bar"><div class="progress-fill" id="exam-progress-fill"></div></div>
-        <div class="palette-grid" id="exam-palette-grid"></div>
+        <div class="palette-sections" id="exam-palette-grid"></div>
         <div class="palette-legend">
           <span><i class="lg-dot active"></i> Đang làm</span>
           <span><i class="lg-dot done"></i> Đã chọn</span>
@@ -898,6 +902,42 @@
           <i class="fa-solid fa-expand"></i> Quay lại phòng thi
         </button>
       </div>
+    </div>
+  </div>
+
+
+  <!-- GIAO DIỆN XEM LẠI BÀI KHẢO THÍ / LỊCH SỬ CHI TIẾT (TƯƠNG TỰ LUYỆN ĐỀ + LỜI GIẢI CHI TIẾT) -->
+  <div id="exam-review-overlay" class="exam-overlay" style="display:none; z-index:9995;">
+    <header class="exam-header">
+      <div class="exam-meta">
+        <span class="chip chip-primary" id="rev-mode-badge">KHẢO THÍ</span>
+        <strong id="rev-active-title">Xem lại bài làm</strong>
+      </div>
+      <div class="exam-controls">
+        <span class="chip chip-success" id="rev-score-pill" style="font-size:13px;padding:6px 12px;">Điểm: 0</span>
+        <span class="chip chip-primary" id="rev-summary-pill" style="font-size:12.5px;padding:6px 11px;">Đúng 0/0</span>
+        <button class="icon-btn" onclick="adjustExamFont(-1)" title="Giảm cỡ chữ">A-</button>
+        <button class="icon-btn" onclick="adjustExamFont(1)" title="Tăng cỡ chữ">A+</button>
+        <button class="btn btn-danger btn-sm" onclick="closeReviewOverlay()">
+          <i class="fa-solid fa-xmark"></i> Đóng xem lại
+        </button>
+      </div>
+    </header>
+
+    <div class="exam-body">
+      <div class="exam-questions-pane" id="rev-questions-pane"></div>
+      <aside class="exam-palette-pane">
+        <div class="palette-head">
+          <strong>Chi tiết các phần</strong>
+          <span id="rev-progress-text">0/0</span>
+        </div>
+        <div class="palette-sections" id="rev-palette-grid"></div>
+        <div class="palette-legend">
+          <span><i class="lg-dot rev-ok"></i> Đúng</span>
+          <span><i class="lg-dot rev-bad"></i> Sai</span>
+          <span><i class="lg-dot rev-essay"></i> Tự luận</span>
+        </div>
+      </aside>
     </div>
   </div>
 
