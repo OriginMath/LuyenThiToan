@@ -3,12 +3,12 @@
 ========================================================================= */
 
 const FIREBASE_CONFIG = {
-  apiKey: "YOUR_API_KEY",
-  authDomain: "YOUR_PROJECT.firebaseapp.com",
-  projectId: "YOUR_PROJECT_ID",
-  storageBucket: "YOUR_PROJECT.appspot.com",
-  messagingSenderId: "YOUR_SENDER_ID",
-  appId: "YOUR_APP_ID"
+  apiKey: "AIzaSyBOGnv9CmBIb0pPiuqcVrkGTBfLgQoTe7A",
+  authDomain: "originmath-f21ee.firebaseapp.com",
+  projectId: "originmath-f21ee",
+  storageBucket: "originmath-f21ee.firebasestorage.app",
+  messagingSenderId: "296268361170",
+  appId: "1:296268361170:web:9ef3384348b7655472ec0b"
 };
 
 const _OM_VAULT = Object.freeze({
@@ -164,6 +164,45 @@ const CryptoEngine = (() => {
     }
   }, true);
 
+  // Chống bôi đen, sao chép, kéo thả câu hỏi trong Luyện đề, Khảo thí và Xem lại
+  const isProtectedQuestionZone = (target) => {
+    if (!target || !target.closest) return false;
+    const isEditable = ["INPUT", "TEXTAREA"].includes(target.tagName) || target.isContentEditable;
+    if (isEditable) return false;
+    return !!(
+      target.closest("#practice-overlay") ||
+      target.closest("#exam-modal") ||
+      target.closest("#exam-review-overlay") ||
+      target.closest(".q-content") ||
+      target.closest(".options-grid") ||
+      target.closest(".tf-row")
+    );
+  };
+
+  ["copy", "cut", "selectstart", "dragstart"].forEach((evtName) => {
+    document.addEventListener(evtName, (e) => {
+      if (isProtectedQuestionZone(e.target)) {
+        e.preventDefault();
+        if (evtName === "copy" || evtName === "cut") {
+          showToast("Không được phép sao chép nội dung câu hỏi!", "warn");
+        }
+      }
+    }, true);
+  });
+
+  document.addEventListener("keydown", (e) => {
+    const k = (e.key || "").toUpperCase();
+    const ctrl = e.ctrlKey || e.metaKey;
+    if (ctrl && ["C", "X", "A"].includes(k)) {
+      const isEditable = ["INPUT", "TEXTAREA"].includes(e.target.tagName) || e.target.isContentEditable;
+      if (!isEditable && (state.pracSession.active || state.examSession.active || state.reviewSession.active)) {
+        e.preventDefault();
+        e.stopPropagation();
+        if (k === "C" || k === "X") showToast("Tính năng sao chép câu hỏi đã bị khóa!", "warn");
+      }
+    }
+  }, true);
+
   // Phát hiện mở DevTools thông qua kích thước cửa sổ hoặc debugger timing khi đang thi
   setInterval(() => {
     if (!state.examSession.active || state.examSession.submitting || state.examSession.disqualified) return;
@@ -217,6 +256,9 @@ const state = {
     active: false, set: null, questions: [], answers: {}, flags: {},
     activeIdx: 0, qTimes: {}, timeLeft: 0, timerId: null,
     violations: [], submitting: false, disqualified: false
+  },
+  reviewSession: {
+    active: false, sub: null, idx: 0
   }
 };
 
@@ -281,22 +323,29 @@ window.addEventListener("storage", (e) => {
 function initFirebase() {
   const configured = FIREBASE_CONFIG.apiKey && FIREBASE_CONFIG.apiKey !== "YOUR_API_KEY";
   const statusEl = document.getElementById("sync-status-text");
+  const statusPill = document.getElementById("sync-status-pill");
   if (!configured || typeof firebase === "undefined") {
-    if (statusEl) statusEl.textContent = "Đồng bộ Live";
+    if (statusEl) statusEl.textContent = "Chưa kết nối Cloud";
+    if (statusPill) statusPill.classList.remove("live");
     return;
   }
   try {
-    firebase.initializeApp(FIREBASE_CONFIG);
+    if (!firebase.apps.length) firebase.initializeApp(FIREBASE_CONFIG);
     fbAuth = firebase.auth();
     fbDb = firebase.firestore();
     isFirebaseLive = true;
     if (statusEl) statusEl.textContent = "Cloud Realtime";
+    if (statusPill) statusPill.classList.add("live");
     fbAuth.setPersistence(firebase.auth.Auth.Persistence.LOCAL).catch(() => {});
 
     fbDb.collection("users").onSnapshot((snap) => {
       const nextMap = {};
       snap.docs.forEach(d => { nextMap[d.id] = { uid: d.id, ...d.data() }; });
+      if (state.usersMap["admin-root"] && !nextMap["admin-root"]) {
+        nextMap["admin-root"] = state.usersMap["admin-root"];
+      }
       state.usersMap = nextMap;
+      try { localStorage.setItem("om_v8_users_map", JSON.stringify(state.usersMap)); } catch (_) {}
       if (state.user && state.user.uid !== "admin-root" && !state.usersMap[state.user.uid]) {
         state.user = null;
         localStorage.removeItem("om_v8_user");
@@ -307,61 +356,59 @@ function initFirebase() {
         renderUserUI();
       }
       refreshAllViews();
-  try {
-    const savedView = localStorage.getItem("om_v8_active_view");
-    if (savedView && document.getElementById("view-" + savedView)) {
-      switchView(savedView);
-    }
-  } catch (_) {}
-    });
+    }, (err) => console.warn("Users sync error:", err));
 
-    fbDb.collection("exams").orderBy("createdAt", "desc").onSnapshot((snap) => {
-      state.sets = snap.docs.map(d => ({ id: d.id, ...d.data() }));
+    fbDb.collection("exams").onSnapshot((snap) => {
+      state.sets = snap.docs
+        .map(d => ({ id: d.id, ...d.data() }))
+        .sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
+      try { localStorage.setItem("om_v8_sets", JSON.stringify(state.sets)); } catch (_) {}
       refreshAllViews();
-  try {
-    const savedView = localStorage.getItem("om_v8_active_view");
-    if (savedView && document.getElementById("view-" + savedView)) {
-      switchView(savedView);
-    }
-  } catch (_) {}
-    });
+    }, (err) => console.warn("Exams sync error:", err));
 
-    fbDb.collection("submissions").orderBy("submittedAt", "desc").onSnapshot((snap) => {
-      state.submissions = snap.docs.map(d => ({ id: d.id, ...d.data() }));
+    fbDb.collection("submissions").onSnapshot((snap) => {
+      state.submissions = snap.docs
+        .map(d => ({ id: d.id, ...d.data() }))
+        .sort((a, b) => (b.submittedAt || 0) - (a.submittedAt || 0));
+      try { localStorage.setItem("om_v8_subs", JSON.stringify(state.submissions)); } catch (_) {}
       refreshAllViews();
-  try {
-    const savedView = localStorage.getItem("om_v8_active_view");
-    if (savedView && document.getElementById("view-" + savedView)) {
-      switchView(savedView);
-    }
-  } catch (_) {}
-    });
+    }, (err) => console.warn("Submissions sync error:", err));
 
     fbDb.collection("participants").onSnapshot((snap) => {
-      state.participants = snap.docs.map(d => ({ id: d.id, ...d.data() }));
+      state.participants = snap.docs
+        .map(d => ({ id: d.id, ...d.data() }))
+        .sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
+      try { localStorage.setItem("om_v8_parts", JSON.stringify(state.participants)); } catch (_) {}
       renderMonitorTable();
-    });
+    }, (err) => console.warn("Participants sync error:", err));
 
     fbDb.collection("systemState").doc("classes").onSnapshot((doc) => {
       if (doc.exists && doc.data()?.classesMap) {
         state.classesMap = doc.data().classesMap;
-        localStorage.setItem("om_v8_classes_map", JSON.stringify(state.classesMap));
+        try { localStorage.setItem("om_v8_classes_map", JSON.stringify(state.classesMap)); } catch (_) {}
         renderClassManagerUI();
         renderAccountsTable();
         populateTargetClassDropdown();
       }
-    });
+    }, (err) => console.warn("Classes sync error:", err));
 
     fbDb.collection("handwrittenSolutions").onSnapshot((snap) => {
-      snap.docs.forEach(d => { state.handwrittenSolutions[d.id] = d.data(); });
+      const nextHw = {};
+      snap.docs.forEach(d => { nextHw[d.id] = d.data(); });
+      state.handwrittenSolutions = nextHw;
+      try { localStorage.setItem("om_v8_hw_sols", JSON.stringify(state.handwrittenSolutions)); } catch (_) {}
+      refreshAllViews();
       if (state.pracSession.active && state.pracSession.set) {
         renderHandwrittenSolutionView(state.pracSession.set.id);
       }
-    });
+      if (state.reviewSession.active && state.reviewSession.sub && state.reviewSession.sub.mode === "practice") {
+        renderReviewQuestion();
+      }
+    }, (err) => console.warn("HandwrittenSolutions sync error:", err));
 
     fbAuth.onAuthStateChanged(async (fbUser) => {
       if (!fbUser) {
-        if (state.user && state.user.uid !== "admin-root") {
+        if (state.user && state.user.uid !== "admin-root" && !state.usersMap[state.user.uid]) {
           state.user = null;
           localStorage.removeItem("om_v8_user");
           renderUserUI();
@@ -369,13 +416,7 @@ function initFirebase() {
         return;
       }
       const doc = await fbDb.collection("users").doc(fbUser.uid).get().catch(() => null);
-      if (!doc || !doc.exists) {
-        await fbAuth.signOut().catch(() => {});
-        state.user = null;
-        localStorage.removeItem("om_v8_user");
-        renderUserUI();
-        return;
-      }
+      if (!doc || !doc.exists) return;
       const data = doc.data();
       state.user = {
         uid: fbUser.uid,
@@ -392,14 +433,12 @@ function initFirebase() {
       localStorage.setItem("om_v8_user", JSON.stringify(state.user));
       renderUserUI();
       refreshAllViews();
-  try {
-    const savedView = localStorage.getItem("om_v8_active_view");
-    if (savedView && document.getElementById("view-" + savedView)) {
-      switchView(savedView);
-    }
-  } catch (_) {}
     });
-  } catch (e) { console.error(e); }
+  } catch (e) {
+    console.error("Firebase init error:", e);
+    if (statusEl) statusEl.textContent = "Lỗi kết nối Cloud";
+    if (statusPill) statusPill.classList.remove("live");
+  }
 }
 
 // ---------------- LỄ HỘI VIỆT NAM & THẾ GIỚI ----------------
@@ -902,6 +941,8 @@ function renderUserUI() {
   document.querySelectorAll(".staff-only").forEach(el => el.style.display = isStaff ? "flex" : "none");
   document.querySelectorAll(".admin-only").forEach(el => el.style.display = isAdmin ? "block" : "none");
   document.querySelectorAll(".admin-only-col").forEach(el => el.style.display = isAdmin ? "table-cell" : "none");
+  const syncPill = document.getElementById("sync-status-pill");
+  if (syncPill) syncPill.style.display = isAdmin ? "inline-flex" : "none";
 
   const btn = document.getElementById("btn-auth-top");
   if (!u) {
@@ -1173,13 +1214,16 @@ function removeStudentFromClass(track, clsId, stuUsername) {
   renderAccountsTable();
 }
 
-function assignTeacherToClass(uid, clsName) {
+async function assignTeacherToClass(uid, clsName) {
   const member = state.usersMap[uid];
   if (!member) return;
   member.assignedClass = clsName;
   state.usersMap[uid] = member;
   if (state.user && state.user.uid === uid) state.user = { ...member };
   saveAndBroadcast("teacher_class");
+  if (isFirebaseLive && fbDb) {
+    await fbDb.collection("users").doc(uid).set({ assignedClass: clsName }, { merge: true }).catch(() => {});
+  }
   renderAccountsTable();
 }
 
@@ -1311,6 +1355,9 @@ async function adminResetPassword(uid) {
   member.passHash = await CryptoEngine.pbkdf2Hex(`${member.username}::${newPass}`, _OM_VAULT.s2, 1000);
   state.usersMap[uid] = member;
   saveAndBroadcast("pw_reset");
+  if (isFirebaseLive && fbDb) {
+    await fbDb.collection("users").doc(uid).set({ passHash: member.passHash }, { merge: true }).catch(() => {});
+  }
   showToast(`Đã đặt lại mật khẩu mới cho @${member.username}!`, "success");
 }
 
@@ -1380,9 +1427,12 @@ function setCardHTML(s) {
   const acc = canAccessSet(s);
 
   const actionBtn = acc.allowed
-    ? `<button class="btn btn-primary btn-block ripple" onclick="${isExam ? `startExam('${s.id}')` : `startPractice('${s.id}')`}">
-         <i class="fa-solid fa-play"></i> ${isExam ? "Vào phòng khảo thí" : "Bắt đầu luyện đề"}
-       </button>`
+    ? `<div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:auto;">
+         <button class="btn btn-primary ripple" style="flex:1;" onclick="${isExam ? `startExam('${s.id}')` : `startPractice('${s.id}')`}">
+           <i class="fa-solid fa-play"></i> ${isExam ? "Vào phòng khảo thí" : "Bắt đầu luyện đề"}
+         </button>
+         ${(!isExam && hasHw && canViewPracticeSolution(s.id)) ? `<button class="btn btn-success btn-sm ripple" onclick="openPracticeHandwritten('${s.id}')" title="Xem bài chữa bảng A4 của giáo viên"><i class="fa-solid fa-pen-nib"></i> Bài chữa</button>` : ""}
+       </div>`
     : `<button class="btn btn-locked btn-block" onclick="notifyLockedSet('${s.id}')">
          <i class="fa-solid fa-lock"></i> ${!state.user ? "Đăng nhập" : "Chưa cấp quyền"}
        </button>`;
@@ -1465,6 +1515,59 @@ function handleGlobalSearch(kw) {
   const q = kw.trim().toLowerCase();
   const list = q ? state.sets.filter(s => s.title.toLowerCase().includes(q) || s.code.toLowerCase().includes(q) || s.grade.toLowerCase().includes(q)) : state.sets.slice(0, 6);
   document.getElementById("dashboard-exams-list").innerHTML = list.map(setCardHTML).join("") || `<p class="muted">Không tìm thấy đề phù hợp.</p>`;
+}
+
+
+function getPartMeta(part) {
+  if (part === 1) return { short: "Phần I • NLC", full: "Phần I: Trắc nghiệm nhiều lựa chọn" };
+  if (part === 2) return { short: "Phần II • Đúng / Sai", full: "Phần II: Trắc nghiệm Đúng / Sai" };
+  if (part === 3) return { short: "Phần III • Trả lời ngắn", full: "Phần III: Trả lời ngắn" };
+  return { short: "Phần IV • Tự luận", full: "Phần IV: Tự luận (Không tính điểm tự động)" };
+}
+
+function getQuestionLocalInfo(questions, globalIdx) {
+  const q = questions[globalIdx];
+  if (!q) return { part: 1, localNum: globalIdx + 1, partTotal: questions.length, meta: getPartMeta(1) };
+  let localNum = 0, partTotal = 0;
+  questions.forEach((item, idx) => {
+    if (item.part === q.part) {
+      partTotal++;
+      if (idx <= globalIdx) localNum++;
+    }
+  });
+  return { part: q.part, localNum, partTotal, meta: getPartMeta(q.part) };
+}
+
+function groupQuestionsByPart(questions) {
+  const order = [1, 2, 3, 4];
+  const groups = [];
+  for (const p of order) {
+    const items = [];
+    questions.forEach((q, idx) => {
+      if (q.part === p) items.push({ q, globalIdx: idx, localNum: items.length + 1 });
+    });
+    if (items.length) groups.push({ part: p, meta: getPartMeta(p), items });
+  }
+  return groups;
+}
+
+function canViewPracticeSolution(setId) {
+  if (!state.user) return false;
+  if (state.user.role === "admin" || state.user.role === "teacher") return true;
+  if (state.pracSession.active && state.pracSession.set && state.pracSession.set.id === setId && state.pracSession.submitted) {
+    return true;
+  }
+  return state.submissions.some(s => s.examId === setId && s.uid === state.user.uid);
+}
+
+function openPracticeHandwritten(setId) {
+  startPractice(setId);
+  setTimeout(() => {
+    const hwEl = document.getElementById("prac-handwritten-view");
+    if (hwEl && hwEl.style.display !== "none") {
+      hwEl.scrollIntoView({ behavior: "smooth", block: "start" });
+    }
+  }, 160);
 }
 
 // ---------------- CHẾ ĐỘ LUYỆN ĐỀ ----------------
@@ -1599,16 +1702,25 @@ function renderPracticeView(animatePage = false) {
   document.getElementById("prac-q-timer").textContent = fmtMMSS(ps.qTimes[q.id] || 0);
   document.getElementById("prac-timer").textContent = fmtMMSS(ps.timeLeft);
 
+  const curInfo = getQuestionLocalInfo(qs, ps.idx);
+  document.getElementById("prac-active-sub").textContent = `${curInfo.meta.full} • Câu ${curInfo.localNum}/${curInfo.partTotal}`;
   document.getElementById("prac-strip-nums").innerHTML = qs.map((item, i) => {
     const hasAns = hasPracticeAnswer(item);
     let cls = i === ps.idx ? "current" : "";
     if (ps.submitted) {
-      const res = evaluatePracticeQuestion(item);
-      cls = (i === ps.idx ? "current " : "") + (res.isCorrect ? "right" : "wrong");
+      if (item.part === 4) {
+        cls = (i === ps.idx ? "current " : "") + "essay-num";
+      } else {
+        const res = evaluatePracticeQuestion(item);
+        cls = (i === ps.idx ? "current " : "") + (res.isCorrect ? "right" : "wrong");
+      }
+    } else if (item.part === 4 && i !== ps.idx) {
+      cls = "essay-num";
     } else if (hasAns && i !== ps.idx) {
       cls = "picked";
     }
-    return `<button type="button" class="strip-num ${cls.trim()}" onclick="jumpPractice(${i})">${i + 1}</button>`;
+    const lbl = item.part === 4 ? `TL${getQuestionLocalInfo(qs, i).localNum}` : (i + 1);
+    return `<button type="button" class="strip-num ${cls.trim()}" onclick="jumpPractice(${i})" title="${getPartMeta(item.part).short}">${lbl}</button>`;
   }).join("");
 
   stage.innerHTML = renderSinglePracticeQuestionHTML(q, ps.idx);
@@ -1620,15 +1732,14 @@ function renderSinglePracticeQuestionHTML(q, i) {
   const userAns = ps.answers[q.id];
   const isSub = ps.submitted;
   const evalRes = isSub ? evaluatePracticeQuestion(q) : null;
+  const qInfo = getQuestionLocalInfo(ps.questions, i);
+  const hasHw = !!(state.handwrittenSolutions[ps.set.id] && state.handwrittenSolutions[ps.set.id].pages?.length);
   let bodyHTML = "";
   let feedbackHTML = "";
 
-  if (q.part === 4) {
-    return { isCorrect: true, earned: 0, rightCount: 0, isEssay: true };
-  }
   if (q.part === 1) {
     bodyHTML = `<div class="options-grid">
-      ${q.options.map((o, oi) => {
+      ${(q.options || []).map((o, oi) => {
         const isSel = userAns === oi;
         let cls = isSel ? "selected" : "";
         let rightIcon = isSel ? `<span class="opt-check-icon"><i class="fa-solid fa-check"></i></span>` : "";
@@ -1655,7 +1766,7 @@ function renderSinglePracticeQuestionHTML(q, i) {
     }
   } else if (q.part === 2) {
     const map = userAns || {};
-    bodyHTML = q.statements.map((st, si) => {
+    bodyHTML = (q.statements || []).map((st, si) => {
       const picked = map[si];
       let rowCls = picked !== undefined ? "tf-picked" : "";
       let stTag = "";
@@ -1676,9 +1787,9 @@ function renderSinglePracticeQuestionHTML(q, i) {
       feedbackHTML = `<div class="chip ${evalRes.isCorrect ? 'chip-success' : 'chip-warn'}" style="margin-top:10px;">Đạt ${evalRes.earned}đ (${evalRes.rightCount}/4 ý đúng)</div>`;
     }
   } else if (q.part === 4) {
-    bodyHTML = `<div class="zalo-note"><i class="fa-solid fa-pen-fancy"></i> Câu hỏi tự luận (không tính điểm trên hệ thống). Học sinh làm ra giấy và đối chiếu bài chữa bảng A4 phía dưới.</div>`;
+    bodyHTML = `<div class="zalo-note"><i class="fa-solid fa-pen-fancy"></i> Câu hỏi tự luận (không tính điểm tự động). Học sinh trình bày ra giấy và xem bài chữa chi tiết trên bảng A4 của giáo viên phía dưới.</div>`;
     if (isSub) {
-      feedbackHTML = `<div class="chip chip-primary" style="margin-top:10px;"><i class="fa-solid fa-circle-info"></i> Câu tự luận (không tính điểm)</div>`;
+      feedbackHTML = `<div class="chip chip-primary" style="margin-top:10px;"><i class="fa-solid fa-circle-info"></i> Câu tự luận (đối chiếu bài chữa bảng A4)</div>`;
     }
   } else {
     bodyHTML = `<div class="short-input-wrap">
@@ -1694,18 +1805,28 @@ function renderSinglePracticeQuestionHTML(q, i) {
     }
   }
 
+  const hwJumpHTML = (hasHw && canViewPracticeSolution(ps.set.id))
+    ? `<div style="margin-top:12px;">
+         <button type="button" class="btn btn-success btn-xs" onclick="document.getElementById('prac-handwritten-view')?.scrollIntoView({behavior:'smooth'})">
+           <i class="fa-solid fa-pen-nib"></i> Giáo viên đã đăng bài chữa bảng A4 — Xem ngay phía dưới
+         </button>
+       </div>`
+    : "";
+
   const totalQ = ps.questions.length;
   return `
     <div>
+      <div class="part-banner">${qInfo.meta.full}</div>
       <div class="q-header">
         <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
-          <strong style="font-size:16.5px;">Câu ${i + 1} / ${totalQ}</strong>
+          <strong style="font-size:16.5px;">${q.part === 4 ? `Câu tự luận ${qInfo.localNum} / ${qInfo.partTotal}` : `Câu ${qInfo.localNum} / ${qInfo.partTotal}`}</strong>
+          <span class="chip chip-primary">${qInfo.meta.short}</span>
         </div>
       </div>
       <div class="q-content">${q.text}</div>
       ${bodyHTML}
       ${feedbackHTML}
-      ${isSub ? `<div class="solution-box"><strong>Lời giải:</strong><br/>${q.solution || "Chưa có lời giải chi tiết."}</div>` : ""}
+      ${hwJumpHTML}
       <div class="q-nav-footer">
         <button type="button" class="btn btn-ghost btn-sm ripple" ${i === 0 ? "disabled" : ""} onclick="stepPracticeQuestion(-1)">
           <i class="fa-solid fa-arrow-left"></i> Câu trước
@@ -1722,6 +1843,7 @@ function renderSinglePracticeQuestionHTML(q, i) {
 }
 
 function hasPracticeAnswer(q) {
+  if (q.part === 4) return false;
   const a = state.pracSession.answers[q.id];
   if (q.part === 1) return a !== undefined;
   if (q.part === 2) return a && Object.keys(a).length > 0;
@@ -1812,9 +1934,16 @@ function submitPracticeSession(force = false) {
     status: "Luyện đề", details, submittedAt: Date.now()
   };
   state.submissions.unshift(sub);
+  const partRec = {
+    id: `${ps.set.id}_${uid}`, subId: sub.id, uid, studentName,
+    examId: ps.set.id, examTitle: ps.set.title, mode: "practice",
+    status: "Đã nộp luyện đề", score: finalScore, violations: 0, updatedAt: Date.now()
+  };
+  state.participants = [partRec, ...state.participants.filter(p => p.id !== partRec.id)];
   saveAndBroadcast("practice_submit");
-  if (isFirebaseLive && state.user) {
+  if (isFirebaseLive && fbDb) {
     fbDb.collection("submissions").doc(sub.id).set(sub).catch(() => {});
+    fbDb.collection("participants").doc(partRec.id).set(partRec).catch(() => {});
   }
   refreshAllViews();
   try {
@@ -1840,22 +1969,10 @@ function startRetryWrongFromPractice() {
 function switchPracticeIndex(newIdx) {
   const ps = state.pracSession;
   if (newIdx < 0 || newIdx >= ps.questions.length || newIdx === ps.idx) return;
-  const curQ = ps.questions[ps.idx];
-  if (wbState.ready && curQ) {
-    wbSaveCurrentPageSnapshot();
-    ps.boardSnapshots[curQ.id] = JSON.parse(JSON.stringify(wbState.pages));
-  }
   ps.idx = newIdx;
   if (wbState.ready) {
+    wbSaveCurrentPageSnapshot();
     clearLaserLayer();
-    const nextQ = ps.questions[ps.idx];
-    if (nextQ && ps.boardSnapshots[nextQ.id] && ps.boardSnapshots[nextQ.id].length) {
-      wbState.pages = JSON.parse(JSON.stringify(ps.boardSnapshots[nextQ.id]));
-      wbState.pageIdx = 0;
-      wbLoadPage(0);
-    } else {
-      wbInitPagesForCurrentSet();
-    }
   }
   renderPracticeView(true);
 }
@@ -1931,21 +2048,18 @@ function renderExamSinglePage(animatePage = false) {
   const ses = state.examSession;
   const qs = ses.questions;
   const idx = ses.activeIdx;
-  const titles = { 1: "PHẦN I. Trắc nghiệm — Nhiều phương án", 2: "PHẦN I. Trắc nghiệm — Đúng / Sai", 3: "PHẦN I. Trắc nghiệm — Trả lời ngắn", 4: "PHẦN II. Tự luận (Không tính điểm)" };
 
   let qCardHtml = "";
   if (qs.length) {
     const q = qs[idx];
+    const qInfo = getQuestionLocalInfo(qs, idx);
     const saved = ses.answers[q.id];
     const flagged = !!ses.flags[q.id];
     let inputHTML = "";
 
-    if (q.part === 4) {
-    return { isCorrect: true, earned: 0, rightCount: 0, isEssay: true };
-  }
-  if (q.part === 1) {
+    if (q.part === 1) {
       inputHTML = `<div class="options-grid">
-        ${q.options.map((opt, oi) => {
+        ${(q.options || []).map((opt, oi) => {
           const isSel = saved === oi;
           return `<button type="button" class="opt-btn ${isSel ? 'selected' : ''}" onclick="setExamAnswer('${q.id}', ${oi}, ${idx})">
             <span class="opt-key">${"ABCD"[oi]}</span>
@@ -1956,7 +2070,7 @@ function renderExamSinglePage(animatePage = false) {
       </div>`;
     } else if (q.part === 2) {
       const map = saved || {};
-      inputHTML = q.statements.map((st, si) => {
+      inputHTML = (q.statements || []).map((st, si) => {
         const picked = map[si];
         return `<div class="tf-row ${picked !== undefined ? 'tf-picked' : ''}">
           <div style="flex:1;"><strong>${st.label})</strong> ${st.text}</div>
@@ -1967,7 +2081,7 @@ function renderExamSinglePage(animatePage = false) {
         </div>`;
       }).join("");
     } else if (q.part === 4) {
-      inputHTML = `<div class="zalo-note"><i class="fa-solid fa-pen-fancy"></i> Phần II: Câu hỏi tự luận (không tính điểm tự động). Thí sinh trình bày ra giấy thi.</div>`;
+      inputHTML = `<div class="zalo-note"><i class="fa-solid fa-pen-fancy"></i> Phần IV: Câu hỏi tự luận (không tính điểm tự động). Thí sinh trình bày ra giấy thi.</div>`;
     } else {
       inputHTML = `<div class="short-input-wrap">
         <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;">
@@ -1982,10 +2096,11 @@ function renderExamSinglePage(animatePage = false) {
 
     qCardHtml = `
       <div class="exam-q-card ${animatePage ? 'q-stage-anim' : ''}">
-        <div class="part-banner">${titles[q.part] || "PHẦN THI"}</div>
+        <div class="part-banner">${qInfo.meta.full}</div>
         <div class="q-header">
           <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
-            <strong style="font-size:16.5px;">Câu ${idx + 1} / ${qs.length}</strong>
+            <strong style="font-size:16.5px;">${q.part === 4 ? `Câu tự luận ${qInfo.localNum} / ${qInfo.partTotal}` : `Câu ${qInfo.localNum} / ${qInfo.partTotal}`}</strong>
+            <span class="chip chip-primary">${qInfo.meta.short}</span>
           </div>
           <button type="button" class="btn btn-sm ${flagged ? 'btn-warning' : 'btn-ghost'}" onclick="toggleExamFlag('${q.id}')">
             <i class="fa-solid fa-flag"></i> ${flagged ? "Đã đánh dấu" : "Xem lại"}
@@ -1997,7 +2112,7 @@ function renderExamSinglePage(animatePage = false) {
           <button type="button" class="btn btn-ghost btn-sm ripple" ${idx === 0 ? "disabled" : ""} onclick="stepExamQuestion(-1)">
             <i class="fa-solid fa-arrow-left"></i> Câu trước
           </button>
-          <span class="muted">Câu ${idx + 1} / ${qs.length}</span>
+          <span class="muted">Tổng thể: ${idx + 1} / ${qs.length}</span>
           ${idx < qs.length - 1
             ? `<button type="button" class="btn btn-primary btn-sm ripple" onclick="stepExamQuestion(1)">Câu tiếp theo <i class="fa-solid fa-arrow-right"></i></button>`
             : `<button type="button" class="btn btn-danger btn-sm ripple" onclick="confirmSubmitExam(false)"><i class="fa-solid fa-paper-plane"></i> Nộp bài</button>`}
@@ -2052,21 +2167,38 @@ function toggleExamFlag(qId) {
 }
 
 function isQDone(q) {
+  if (q.part === 4) return false;
   const a = state.examSession.answers[q.id];
   if (q.part === 1) return a !== undefined;
-  if (q.part === 2) return a && Object.keys(a).length === q.statements.length;
+  if (q.part === 2) return a && Object.keys(a).length === (q.statements || []).length;
   return typeof a === "string" && a.trim() !== "";
 }
 
 function renderExamPalette() {
   const qs = state.examSession.questions;
-  const done = qs.filter(isQDone).length;
-  document.getElementById("exam-progress-text").textContent = `${done}/${qs.length}`;
-  document.getElementById("exam-progress-fill").style.width = `${qs.length ? (done / qs.length) * 100 : 0}%`;
-  document.getElementById("exam-palette-grid").innerHTML = qs.map((q, i) => {
-    const cls = [state.examSession.flags[q.id] ? "flag" : isQDone(q) ? "done" : "", i === state.examSession.activeIdx ? "active" : ""].join(" ");
-    return `<button type="button" class="pal-btn ${cls}" onclick="focusExamQuestion(${i})">${i + 1}</button>`;
-  }).join("");
+  const autoQs = qs.filter(q => q.part !== 4);
+  const done = autoQs.filter(isQDone).length;
+  document.getElementById("exam-progress-text").textContent = `${done}/${autoQs.length || qs.length}`;
+  document.getElementById("exam-progress-fill").style.width = `${(autoQs.length || qs.length) ? (done / (autoQs.length || qs.length)) * 100 : 0}%`;
+
+  const groups = groupQuestionsByPart(qs);
+  document.getElementById("exam-palette-grid").innerHTML = groups.map(grp => `
+    <div class="palette-part-block">
+      <div class="palette-part-title">
+        <span>${grp.meta.short}</span>
+        <span class="muted">${grp.items.length} câu</span>
+      </div>
+      <div class="palette-grid">
+        ${grp.items.map(({ q, globalIdx, localNum }) => {
+          const cls = [
+            state.examSession.flags[q.id] ? "flag" : (q.part === 4 ? "rev-essay" : isQDone(q) ? "done" : ""),
+            globalIdx === state.examSession.activeIdx ? "active" : ""
+          ].join(" ").trim();
+          return `<button type="button" class="pal-btn ${cls}" onclick="focusExamQuestion(${globalIdx})">${localNum}</button>`;
+        }).join("")}
+      </div>
+    </div>
+  `).join("");
 }
 
 function focusExamQuestion(i) {
@@ -2304,7 +2436,7 @@ async function confirmSubmitExam(force = false, statusNote = "Hoàn thành") {
 function formatUserAnswerSummary(d) {
   const q = d.q, ua = d.ua;
   if (q.part === 4) {
-    return { isCorrect: true, earned: 0, rightCount: 0, isEssay: true };
+    return `<span class="chip chip-primary">Câu hỏi tự luận (không tính điểm tự động)</span>`;
   }
   if (q.part === 1) {
     const uStr = ua !== null && ua !== undefined ? `<strong>${"ABCD"[ua]}</strong>` : `<span class="muted">Bỏ trống</span>`;
@@ -2313,8 +2445,8 @@ function formatUserAnswerSummary(d) {
   }
   if (q.part === 2) {
     const map = ua || {};
-    const uArr = q.statements.map((st, idx) => `${st.label}:${map[idx] === true ? "Đ" : map[idx] === false ? "S" : "-"}`).join(" ");
-    const cArr = q.statements.map(st => `${st.label}:${st.answer ? "Đ" : "S"}`).join(" ");
+    const uArr = (q.statements || []).map((st, idx) => `${st.label}:${map[idx] === true ? "Đ" : map[idx] === false ? "S" : "-"}`).join(" ");
+    const cArr = (q.statements || []).map(st => `${st.label}:${st.answer ? "Đ" : "S"}`).join(" ");
     return `Bạn chọn: <strong>${uArr}</strong> &nbsp;•&nbsp; Đáp án đúng: <span style="color:var(--success)"><strong>${cArr}</strong></span>`;
   }
   const uStr = ua ? `<strong>${escapeHtml(ua)}</strong>` : `<span class="muted">Bỏ trống</span>`;
@@ -2322,67 +2454,190 @@ function formatUserAnswerSummary(d) {
 }
 
 function showSubmissionResultModal(sub) {
-  document.getElementById("result-modal-title").innerHTML = `<i class="fa-solid fa-award"></i> Chi tiết kết quả & Đáp án từng câu`;
-  const body = document.getElementById("result-modal-body");
   const details = sub.details || [];
-  const rightCount = details.filter(d => d.isCorrect).length;
-
-  let html = `
-    <div class="stat-box" style="margin-bottom:14px;justify-content:space-between;flex-wrap:wrap;">
-      <div>
-        <div class="muted">${escapeHtml(sub.examTitle)} • ${new Date(sub.submittedAt).toLocaleString("vi-VN")}</div>
-        <h2 style="font-size:28px;color:var(--primary);">${sub.score} điểm</h2>
-        ${details.length ? `<div class="muted">Đúng ${rightCount}/${details.length} câu • Sai ${details.length - rightCount} câu</div>` : ""}
-      </div>
-      <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
-        <span class="chip chip-primary">${escapeHtml(sub.status)}</span>
-      </div>
-    </div>`;
-
-  if (details.length) {
-    html += details.map((d, i) => {
-      const q = d.q;
-      let optionsBreakdown = "";
-      if (q.part === 4) {
-    return { isCorrect: true, earned: 0, rightCount: 0, isEssay: true };
+  if (!details.length) {
+    showToast("Bài nộp này chưa có dữ liệu chi tiết câu hỏi.", "info");
+    return;
   }
+  state.reviewSession = { active: true, sub, idx: 0 };
+  const ov = document.getElementById("exam-review-overlay");
+  if (!ov) return;
+
+  const isExam = sub.mode === "exam";
+  const graded = details.filter(d => d.q && d.q.part !== 4);
+  const rightCount = graded.filter(d => d.isCorrect).length;
+
+  document.getElementById("rev-mode-badge").textContent = isExam ? "XEM LẠI KHẢO THÍ" : "XEM LẠI LUYỆN ĐỀ";
+  document.getElementById("rev-active-title").textContent = `${sub.examTitle} — ${sub.studentName || ""}`;
+  document.getElementById("rev-score-pill").textContent = `Điểm: ${sub.score}`;
+  document.getElementById("rev-summary-pill").textContent = `Đúng ${rightCount}/${graded.length} câu`;
+  document.getElementById("rev-progress-text").textContent = `${details.length} câu`;
+
+  ov.style.display = "flex";
+  renderReviewPalette();
+  renderReviewQuestion(true);
+}
+
+function closeReviewOverlay() {
+  state.reviewSession.active = false;
+  const ov = document.getElementById("exam-review-overlay");
+  if (ov) ov.style.display = "none";
+}
+
+function jumpReviewQuestion(i) {
+  const rs = state.reviewSession;
+  if (!rs.sub || !rs.sub.details) return;
+  if (i < 0 || i >= rs.sub.details.length) return;
+  rs.idx = i;
+  renderReviewPalette();
+  renderReviewQuestion(true);
+}
+
+function stepReviewQuestion(d) {
+  jumpReviewQuestion(state.reviewSession.idx + d);
+}
+
+function renderReviewPalette() {
+  const rs = state.reviewSession;
+  if (!rs.sub || !rs.sub.details) return;
+  const details = rs.sub.details;
+  const qs = details.map(d => d.q);
+  const groups = groupQuestionsByPart(qs);
+
+  document.getElementById("rev-palette-grid").innerHTML = groups.map(grp => `
+    <div class="palette-part-block">
+      <div class="palette-part-title">
+        <span>${grp.meta.short}</span>
+        <span class="muted">${grp.items.length} câu</span>
+      </div>
+      <div class="palette-grid">
+        ${grp.items.map(({ q, globalIdx, localNum }) => {
+          const d = details[globalIdx];
+          const statusCls = q.part === 4 ? "rev-essay" : (d.isCorrect ? "rev-ok" : "rev-bad");
+          const activeCls = globalIdx === rs.idx ? "active" : "";
+          return `<button type="button" class="pal-btn ${statusCls} ${activeCls}" onclick="jumpReviewQuestion(${globalIdx})">${localNum}</button>`;
+        }).join("")}
+      </div>
+    </div>
+  `).join("");
+}
+
+function renderReviewQuestion(animatePage = false) {
+  const rs = state.reviewSession;
+  if (!rs.sub || !rs.sub.details || !rs.sub.details.length) return;
+  const sub = rs.sub;
+  const details = sub.details;
+  const idx = rs.idx;
+  const d = details[idx];
+  const q = d.q;
+  const qs = details.map(x => x.q);
+  const qInfo = getQuestionLocalInfo(qs, idx);
+  const isExam = sub.mode === "exam";
+  const pane = document.getElementById("rev-questions-pane");
+
+  let bodyHTML = "";
+  let feedbackHTML = "";
+
   if (q.part === 1) {
-        optionsBreakdown = `<div class="options-grid" style="margin-bottom:10px;">
-          ${q.options.map((opt, oi) => {
-            const isCorrectOpt = oi === q.answer;
-            const isUserOpt = d.ua === oi;
-            let cls = isCorrectOpt ? "correct" : (isUserOpt ? "wrong" : "");
-            let badge = isCorrectOpt ? `<span class="opt-tag ok"><i class="fa-solid fa-check"></i> Đúng</span>` : (isUserOpt ? `<span class="opt-tag bad"><i class="fa-solid fa-xmark"></i> Bạn chọn</span>` : "");
-            return `<div class="opt-btn ${cls}" style="cursor:default;pointer-events:none;">
-              <span class="opt-key">${"ABCD"[oi]}</span>
-              <span style="flex:1;">${opt}</span>
-              ${badge}
-            </div>`;
-          }).join("")}
+    bodyHTML = `<div class="options-grid">
+      ${(q.options || []).map((opt, oi) => {
+        const isCorrectOpt = oi === q.answer;
+        const isUserOpt = d.ua === oi;
+        let cls = isCorrectOpt ? "correct" : (isUserOpt ? "wrong" : "");
+        let badge = isCorrectOpt
+          ? `<span class="opt-tag ok"><i class="fa-solid fa-check"></i> Đáp án đúng</span>`
+          : (isUserOpt ? `<span class="opt-tag bad"><i class="fa-solid fa-xmark"></i> Bạn chọn</span>` : "");
+        return `<div class="opt-btn ${cls}" style="cursor:default;">
+          <span class="opt-key">${"ABCD"[oi]}</span>
+          <span style="flex:1;">${opt}</span>
+          ${badge}
         </div>`;
-      }
-      return `
-      <div class="exam-q-card" style="margin-bottom:12px;border-color:${d.isCorrect ? 'var(--success)' : 'var(--danger)'};">
-        <div class="q-header">
-          <div style="display:flex;align-items:center;gap:8px;">
-            <strong>Câu ${i + 1}</strong>
-            <span class="q-timer-tag">${fmtMMSS(d.spent)}</span>
+      }).join("")}
+    </div>`;
+    feedbackHTML = d.isCorrect
+      ? `<div class="chip chip-success" style="margin-top:12px;"><i class="fa-solid fa-check"></i> Đúng (+${d.earned}đ)</div>`
+      : `<div class="chip chip-danger" style="margin-top:12px;"><i class="fa-solid fa-xmark"></i> Sai — Bạn chọn: ${d.ua !== null && d.ua !== undefined ? "ABCD"[d.ua] : "Bỏ trống"} • Đáp án đúng: ${"ABCD"[q.answer]}</div>`;
+  } else if (q.part === 2) {
+    const map = d.ua || {};
+    let rCnt = 0;
+    bodyHTML = (q.statements || []).map((st, si) => {
+      const picked = map[si];
+      const ok = picked === st.answer;
+      if (ok) rCnt++;
+      const rowCls = ok ? "tf-ok" : "tf-bad";
+      const pickTxt = picked === true ? "Đúng" : picked === false ? "Sai" : "Chưa chọn";
+      return `<div class="tf-row ${rowCls}">
+        <div style="flex:1;">
+          <strong>${st.label})</strong> ${st.text}
+          <div style="margin-top:5px;display:flex;gap:6px;flex-wrap:wrap;">
+            <span class="chip ${ok ? 'chip-success' : 'chip-danger'}">Bạn chọn: ${pickTxt}</span>
+            <span class="chip chip-primary">Đáp án đúng: ${st.answer ? "Đúng" : "Sai"}</span>
           </div>
-          <span class="chip ${d.isCorrect ? 'chip-success' : 'chip-danger'}">${d.isCorrect ? "Đúng" : "Sai"} (+${d.earned}đ)</span>
         </div>
-        <div class="q-content">${q.text}</div>
-        ${optionsBreakdown}
-        <div style="font-size:13px;padding:8px 11px;border-radius:9px;background:var(--bg-base);margin-bottom:8px;">
-          ${formatUserAnswerSummary(d)}
-        </div>
-        ${q.solution ? `<div class="solution-box"><strong>Lời giải:</strong> ${q.solution}</div>` : ""}
       </div>`;
     }).join("");
+    feedbackHTML = `<div class="chip ${d.isCorrect ? 'chip-success' : 'chip-warn'}" style="margin-top:10px;">Đạt ${d.earned}đ (${rCnt}/${(q.statements || []).length} ý đúng)</div>`;
+  } else if (q.part === 4) {
+    bodyHTML = `<div class="zalo-note"><i class="fa-solid fa-pen-fancy"></i> Câu hỏi tự luận (không tính điểm tự động).</div>`;
+  } else {
+    bodyHTML = `<div style="font-size:14px;padding:12px 14px;border-radius:10px;background:var(--bg-base);border:1px solid var(--border);">
+      ${formatUserAnswerSummary(d)}
+    </div>`;
+    feedbackHTML = d.isCorrect
+      ? `<div class="chip chip-success" style="margin-top:12px;"><i class="fa-solid fa-check"></i> Đúng (+${d.earned}đ)</div>`
+      : `<div class="chip chip-danger" style="margin-top:12px;"><i class="fa-solid fa-xmark"></i> Sai — Đáp án đúng: <strong>${escapeHtml(q.answer)}</strong></div>`;
   }
 
-  body.innerHTML = html;
-  document.getElementById("result-modal").style.display = "grid";
-  renderMath(body);
+  let solutionSection = "";
+  if (isExam) {
+    solutionSection = `
+      <div class="solution-box">
+        <strong><i class="fa-solid fa-lightbulb"></i> LỜI GIẢI CHI TIẾT:</strong>
+        <div style="margin-top:6px;">${q.solution && q.solution.trim() ? q.solution : "<span class='muted'>Chưa có lời giải chi tiết cho câu hỏi này.</span>"}</div>
+      </div>`;
+  } else {
+    const hw = state.handwrittenSolutions[sub.examId];
+    if (hw && hw.pages && hw.pages.length) {
+      solutionSection = `
+        <div class="solution-box" style="margin-top:14px;">
+          <strong><i class="fa-solid fa-pen-nib"></i> Bài chữa bảng A4 của ${escapeHtml(hw.teacherName || "Giáo viên")}:</strong>
+          <div class="handwritten-gallery" style="margin-top:10px;">
+            ${hw.pages.map((src, pIdx) => `
+              <div class="handwritten-page">
+                <img src="${src}" alt="Trang A4 ${pIdx + 1}" onclick="openImageZoomModal(this.src)" />
+              </div>`).join("")}
+          </div>
+        </div>`;
+    }
+  }
+
+  pane.innerHTML = `
+    <div class="exam-q-card ${animatePage ? 'q-stage-anim' : ''}">
+      <div class="part-banner">${qInfo.meta.full}</div>
+      <div class="q-header">
+        <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+          <strong style="font-size:16.5px;">${q.part === 4 ? `Câu tự luận ${qInfo.localNum} / ${qInfo.partTotal}` : `Câu ${qInfo.localNum} / ${qInfo.partTotal}`}</strong>
+          <span class="chip chip-primary">${qInfo.meta.short}</span>
+          <span class="muted"><i class="fa-regular fa-clock"></i> Thời gian làm: ${fmtMMSS(d.spent || 0)}</span>
+        </div>
+        ${q.part !== 4 ? `<span class="chip ${d.isCorrect ? 'chip-success' : 'chip-danger'}">${d.isCorrect ? "Đúng" : "Sai"} (+${d.earned}đ)</span>` : `<span class="chip chip-primary">Tự luận</span>`}
+      </div>
+      <div class="q-content">${q.text}</div>
+      ${bodyHTML}
+      ${feedbackHTML}
+      ${solutionSection}
+      <div class="q-nav-footer">
+        <button type="button" class="btn btn-ghost btn-sm ripple" ${idx === 0 ? "disabled" : ""} onclick="stepReviewQuestion(-1)">
+          <i class="fa-solid fa-arrow-left"></i> Câu trước
+        </button>
+        <span class="muted">Câu ${idx + 1} / ${details.length}</span>
+        ${idx < details.length - 1
+          ? `<button type="button" class="btn btn-primary btn-sm ripple" onclick="stepReviewQuestion(1)">Câu tiếp theo <i class="fa-solid fa-arrow-right"></i></button>`
+          : `<button type="button" class="btn btn-ghost btn-sm ripple" onclick="closeReviewOverlay()"><i class="fa-solid fa-check"></i> Hoàn tất xem lại</button>`}
+      </div>
+    </div>
+  `;
+  renderMath(pane);
 }
 
 // ---------------- KHUNG FORM SOẠN TRỰC TIẾP DÀNH CHO GIÁO VIÊN + ĐỌC FILE WORD (.DOCX) ----------------
@@ -2446,11 +2701,10 @@ function renderParsedWordEditor() {
   box.innerHTML = state.parsedWordQuestions.map((q, i) => {
     let ansCtrl = "";
     let bodyEditor = "";
+    let partChipCls = q.part === 1 ? "chip-success" : q.part === 2 ? "chip-warn" : q.part === 3 ? "chip-primary" : "chip-danger";
+    let partLabel = q.part === 1 ? "Phần I • NLC" : q.part === 2 ? "Phần II • Đ/S" : q.part === 3 ? "Phần III • TLN" : "Phần IV • Tự luận";
 
-    if (q.part === 4) {
-    return { isCorrect: true, earned: 0, rightCount: 0, isEssay: true };
-  }
-  if (q.part === 1) {
+    if (q.part === 1) {
       ansCtrl = `<select class="input-sm" onchange="state.parsedWordQuestions[${i}].answer=Number(this.value)">
         ${["A", "B", "C", "D"].map((ch, oi) => `<option value="${oi}" ${q.answer === oi ? "selected" : ""}>Đáp án đúng: ${ch}</option>`).join("")}
       </select>`;
@@ -2461,16 +2715,16 @@ function renderParsedWordEditor() {
             <div class="rich-opt-editor" contenteditable="true" data-placeholder="Phương án ${"ABCD"[oi]}..."
               onfocus="state.lastFocusedEditor=this"
               onpaste="handleRichEditorPaste(event)"
-              oninput="state.parsedWordQuestions[${i}].options[${oi}]=this.innerHTML">${q.options[oi] || ""}</div>
+              oninput="state.parsedWordQuestions[${i}].options[${oi}]=this.innerHTML">${(q.options && q.options[oi]) || ""}</div>
           </div>
         `).join("")}
       </div>`;
     } else if (q.part === 2) {
-      ansCtrl = `<div style="display:flex;gap:5px;flex-wrap:wrap;">${q.statements.map((st, si) => `
+      ansCtrl = `<div style="display:flex;gap:5px;flex-wrap:wrap;">${(q.statements || []).map((st, si) => `
         <button type="button" class="btn btn-xs ${st.answer ? 'btn-success' : 'btn-danger'}" onclick="toggleParsedTF(${i}, ${si})">${st.label}: ${st.answer ? "Đúng" : "Sai"}</button>
       `).join("")}</div>`;
       bodyEditor = `<div style="display:flex;flex-direction:column;gap:6px;margin-top:8px;">
-        ${q.statements.map((st, si) => `
+        ${(q.statements || []).map((st, si) => `
           <div style="display:flex;align-items:center;gap:6px;">
             <strong>${st.label})</strong>
             <div class="rich-opt-editor" contenteditable="true" data-placeholder="Nội dung mệnh đề ${st.label})..."
@@ -2480,6 +2734,8 @@ function renderParsedWordEditor() {
           </div>
         `).join("")}
       </div>`;
+    } else if (q.part === 4) {
+      ansCtrl = `<span class="muted">Câu tự luận (không chấm tự động)</span>`;
     } else {
       ansCtrl = `<input type="text" class="input-sm" style="width:140px;" value="${escapeHtml(q.answer)}" placeholder="Đáp án số..."
         onfocus="state.lastFocusedEditor=this"
@@ -2491,7 +2747,7 @@ function renderParsedWordEditor() {
         <div class="q-header" style="margin-bottom:8px;">
           <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
             <strong>Câu ${i + 1}</strong>
-            <span class="chip ${q.part === 1 ? 'chip-success' : q.part === 2 ? 'chip-warn' : 'chip-primary'}">Phần ${q.part}</span>
+            <span class="chip ${partChipCls}">${partLabel}</span>
             ${ansCtrl}
           </div>
           <button type="button" class="btn btn-danger btn-xs" onclick="removeParsedQ(${i})" title="Xóa câu"><i class="fa-solid fa-trash"></i></button>
@@ -2502,7 +2758,7 @@ function renderParsedWordEditor() {
           oninput="state.parsedWordQuestions[${i}].text=this.innerHTML">${q.text || ""}</div>
         ${bodyEditor}
         <div style="margin-top:8px;">
-          <div class="rich-opt-editor" contenteditable="true" data-placeholder="Lời giải chi tiết (tùy chọn)..."
+          <div class="rich-opt-editor" contenteditable="true" data-placeholder="Lời giải chi tiết (dùng cho Khảo thí; Luyện đề có thể để trống)..."
             onfocus="state.lastFocusedEditor=this"
             onpaste="handleRichEditorPaste(event)"
             oninput="state.parsedWordQuestions[${i}].solution=this.innerHTML">${q.solution || ""}</div>
@@ -2729,7 +2985,7 @@ const OriginWordEngine = (() => {
             const col = rowColors[i];
             if (col === "green" || col === "orange" || col === "blue" || col === "essay") {
               const qRow = getRowContent(rows[i], mediaMap);
-              let qHtml = qRow.cells.length >= 2 && (!qRow.texts[0] || /^Câu\s*\d*/i.test(qRow.texts[0])) ? qRow.cells[1] : qRow.cells.filter(Boolean).join(" ");
+              let qHtml = qRow.cells.length >= 2 && (!qRow.texts[0] || /^(?:Câu|Tự\s*luận|Bài)\s*\d*/i.test(qRow.texts[0])) ? qRow.cells[1] : qRow.cells.filter(Boolean).join(" ");
               qHtml = qHtml.replace(/^(<[^>]+>)*\s*(?:Câu|Tự\s*luận|Bài)\s*\d+\s*[:.]?\s*/i, "").replace(/<\/?span[^>]*>/g, "").trim();
 
               const subRows = [];
@@ -2957,50 +3213,53 @@ function removeParsedQ(i) {
 async function downloadColorWordTemplate(withEssay = true) {
   if (!window.docx) return showToast("Đang tải thư viện xuất Word, thử lại sau 2 giây.", "warn");
   const { Document, Packer, Paragraph, Table, TableRow, TableCell, WidthType, ShadingType, TextRun } = window.docx;
-  const makeRow = (c1, c2, fillHex = null) => new TableRow({
+  const makeRow = (c1, c2 = "", fillHex = null) => new TableRow({
     children: [c1, c2].map((txt, idx) => new TableCell({
       width: { size: idx === 0 ? 18 : 82, type: WidthType.PERCENTAGE },
       shading: fillHex ? { type: ShadingType.CLEAR, color: "auto", fill: fillHex } : undefined,
-      children: [new Paragraph({ children: [new TextRun({ text: txt, bold: !!fillHex || txt === "Đáp án" })] })]
+      children: [new Paragraph({ children: txt ? [new TextRun({ text: txt, bold: !!fillHex || txt === "Đáp án" || txt === "Lời giải" })] : [] })]
     }))
   });
 
   const rows = [];
-  // 20 câu Trắc nghiệm 4 phương án
-  for (let q = 1; q <= 20; q++) {
-    rows.push(makeRow("Câu " + q, "Nhập nội dung câu hỏi trắc nghiệm 4 phương án...", "CCFFCC"));
-    rows.push(makeRow("A", "Phương án A"));
-    rows.push(makeRow("B", "Phương án B"));
-    rows.push(makeRow("C", "Phương án C"));
-    rows.push(makeRow("D", "Phương án D"));
-    rows.push(makeRow("Đáp án", "A"));
+  // 30 câu Trắc nghiệm nhiều lựa chọn (NLC) - Xanh lá CCFFCC
+  for (let q = 1; q <= 30; q++) {
+    rows.push(makeRow("Câu " + q, "", "CCFFCC"));
+    rows.push(makeRow("A", ""));
+    rows.push(makeRow("B", ""));
+    rows.push(makeRow("C", ""));
+    rows.push(makeRow("D", ""));
+    rows.push(makeRow("Đáp án", ""));
+    rows.push(makeRow("Lời giải", ""));
   }
-  // 6 câu Đúng/Sai
-  for (let q = 21; q <= 26; q++) {
-    rows.push(makeRow("Câu " + q, "Nhập nội dung câu hỏi Đúng / Sai...", "FBE4D5"));
-    rows.push(makeRow("a)", "Mệnh đề a"));
-    rows.push(makeRow("b)", "Mệnh đề b"));
-    rows.push(makeRow("c)", "Mệnh đề c"));
-    rows.push(makeRow("d)", "Mệnh đề d"));
-    rows.push(makeRow("Đáp án", "Đ S Đ Đ"));
+  // 10 câu Đúng / Sai - Cam FBE4D5
+  for (let q = 1; q <= 10; q++) {
+    rows.push(makeRow("Câu " + q, "", "FBE4D5"));
+    rows.push(makeRow("a)", ""));
+    rows.push(makeRow("b)", ""));
+    rows.push(makeRow("c)", ""));
+    rows.push(makeRow("d)", ""));
+    rows.push(makeRow("Đáp án", ""));
+    rows.push(makeRow("Lời giải", ""));
   }
-  // 10 câu Trả lời ngắn
-  for (let q = 27; q <= 36; q++) {
-    rows.push(makeRow("Câu " + q, "Nhập nội dung câu hỏi trả lời ngắn...", "DEEAF6"));
-    rows.push(makeRow("Đáp án", "0"));
+  // 15 câu Trả lời ngắn (TLN) - Xanh dương DEEAF6
+  for (let q = 1; q <= 15; q++) {
+    rows.push(makeRow("Câu " + q, "", "DEEAF6"));
+    rows.push(makeRow("Đáp án", ""));
+    rows.push(makeRow("Lời giải", ""));
   }
-  // 4 câu Tự luận (không tính điểm, phân từng câu để luyện đề & chữa bảng)
-  for (let t = 1; t <= 4; t++) {
-    rows.push(makeRow("Tự luận " + t, "Nhập nội dung câu hỏi tự luận số " + t + "...", "EAD1DC"));
-    rows.push(makeRow("Lời giải", "Hướng dẫn giải chi tiết câu tự luận " + t + "..."));
+  // 10 câu Tự luận - Tím hồng EAD1DC
+  for (let t = 1; t <= 10; t++) {
+    rows.push(makeRow("Tự luận " + t, "", "EAD1DC"));
+    rows.push(makeRow("Lời giải", ""));
   }
 
-  const children = [
-    new Paragraph({ children: [new TextRun({ text: "ĐỀ ORIGIN MATH CHUẨN (20 TN • 6 Đ/S • 10 TLN • 4 TỰ LUẬN)", bold: true })] }),
-    new Table({ width: { size: 100, type: WidthType.PERCENTAGE }, rows })
-  ];
-  const doc = new Document({ sections: [{ children }] });
-  triggerDownload(await Packer.toBlob(doc), "OriginMath_MauDe_Chuan_TN_TL.docx");
+  const doc = new Document({
+    sections: [{
+      children: [new Table({ width: { size: 100, type: WidthType.PERCENTAGE }, rows })]
+    }]
+  });
+  triggerDownload(await Packer.toBlob(doc), "OriginMath_MauDe_Tho.docx");
 }
 
 function toggleStudioWhitelistBox() {
@@ -3161,16 +3420,24 @@ function adminDeleteSubmission(subId) {
   showToast("Đã xóa lịch sử làm bài", "info");
 }
 
-function adminClearAllSubmissions() {
+async function adminClearAllSubmissions() {
   if (!state.user || state.user.role !== "admin") return;
   if (!confirm("Xóa TOÀN BỘ lịch sử làm bài của tất cả học sinh?")) return;
+  if (isFirebaseLive && fbDb) {
+    try {
+      const snap = await fbDb.collection("submissions").get();
+      const batch = fbDb.batch();
+      snap.docs.forEach(d => batch.delete(d.ref));
+      await batch.commit();
+    } catch (_) {}
+  }
   state.submissions = [];
   saveAndBroadcast("sub_clear_all");
   renderHistory();
   showToast("Đã xóa toàn bộ lịch sử làm bài", "info");
 }
 
-function adminClearExamLeaderboard() {
+async function adminClearExamLeaderboard() {
   if (!state.user || state.user.role !== "admin") return;
   const lbSelect = document.getElementById("lb-exam-filter");
   const targetExam = lbSelect ? lbSelect.value : "ALL";
@@ -3178,6 +3445,14 @@ function adminClearExamLeaderboard() {
     ? "Xóa toàn bộ Bảng xếp hạng của TẤT CẢ kỳ khảo thí?"
     : "Xóa Bảng xếp hạng của kỳ khảo thí đang chọn?";
   if (!confirm(msg)) return;
+  const toDelete = state.submissions.filter(s => targetExam === "ALL" ? s.mode === "exam" : (s.mode === "exam" && s.examId === targetExam));
+  if (isFirebaseLive && fbDb && toDelete.length) {
+    try {
+      const batch = fbDb.batch();
+      toDelete.forEach(s => batch.delete(fbDb.collection("submissions").doc(s.id)));
+      await batch.commit();
+    } catch (_) {}
+  }
   if (targetExam === "ALL") {
     state.submissions = state.submissions.filter(s => s.mode !== "exam");
   } else {
@@ -3190,17 +3465,18 @@ function adminClearExamLeaderboard() {
 
 function renderHistory() {
   const isAdmin = state.user && state.user.role === "admin";
+  const isStaff = state.user && (state.user.role === "admin" || state.user.role === "teacher");
   const curUid = state.user ? state.user.uid : "guest-local";
   const stuFilterEl = document.getElementById("hist-student-filter");
   const selectedStuUid = stuFilterEl ? stuFilterEl.value : "ALL";
 
-  if (stuFilterEl && isAdmin) {
+  if (stuFilterEl && isStaff) {
     const stuOptions = Object.values(state.usersMap).filter(u => u.role === "student");
     stuFilterEl.innerHTML = `<option value="ALL">Tất cả học sinh (${state.submissions.length})</option>` +
       stuOptions.map(u => `<option value="${u.uid}" ${selectedStuUid === u.uid ? "selected" : ""}>${escapeHtml(u.name)} (@${escapeHtml(u.username)})</option>`).join("");
   }
 
-  let visibleSubs = isAdmin
+  let visibleSubs = isStaff
     ? (selectedStuUid === "ALL" ? state.submissions : state.submissions.filter(s => s.uid === selectedStuUid))
     : state.submissions.filter(s => s.uid === curUid);
 
@@ -3212,7 +3488,7 @@ function renderHistory() {
       <tr>
         <td>
           <strong>${escapeHtml(s.examTitle)}</strong>
-          ${isAdmin ? `<div class="chip chip-primary" style="margin-top:3px;">${escapeHtml(stuName)}</div>` : ""}
+          ${isStaff ? `<div class="chip chip-primary" style="margin-top:3px;">${escapeHtml(stuName)}</div>` : ""}
           <div class="muted">${new Date(s.submittedAt).toLocaleString("vi-VN")}</div>
         </td>
         <td><span class="chip ${s.mode === 'exam' ? 'chip-primary' : 'chip-success'}">${s.mode === "exam" ? "Khảo thí" : "Luyện đề"}</span></td>
@@ -3220,7 +3496,7 @@ function renderHistory() {
         <td>
           <div class="action-cell-group">
             <button class="btn btn-ghost btn-xs" onclick="openSavedSubmission('${s.id}')"><i class="fa-regular fa-eye"></i> Xem</button>
-            ${s.mode === "practice" && !isAdmin ? `<button class="btn btn-warning btn-xs" onclick="startPractice('${s.examId}')"><i class="fa-solid fa-wrench"></i> Sửa sai</button>` : ""}
+            ${s.mode === "practice" && !isStaff ? `<button class="btn btn-warning btn-xs" onclick="startPractice('${s.examId}')"><i class="fa-solid fa-wrench"></i> Sửa sai</button>` : ""}
             ${isAdmin ? `<button class="btn btn-danger btn-xs" onclick="adminDeleteSubmission('${s.id}')" title="Xóa bản ghi"><i class="fa-solid fa-trash"></i></button>` : ""}
           </div>
         </td>
@@ -3286,7 +3562,7 @@ function renderMonitorTable() {
 
   const examFilterEl = document.getElementById("mon-exam-filter");
   const curFilter = examFilterEl ? examFilterEl.value : "ALL";
-  const examSets = state.sets.filter(s => s.mode === "exam");
+  const examSets = state.sets;
 
   if (examFilterEl) {
     examFilterEl.innerHTML = `<option value="ALL">Tất cả cuộc thi</option>` +
@@ -4215,9 +4491,9 @@ function composePageForPublish(strokeDataUrl) {
   const ctx = c.getContext("2d");
   drawA4PaperPattern(ctx, c.width, c.height, wbState.bgMode);
   return new Promise((resolve) => {
-    if (!strokeDataUrl) return resolve(c.toDataURL("image/png"));
+    if (!strokeDataUrl) return resolve(c.toDataURL("image/jpeg", 0.78));
     const img = new Image();
-    img.onload = () => { ctx.drawImage(img, 0, 0); resolve(c.toDataURL("image/png")); };
+    img.onload = () => { ctx.drawImage(img, 0, 0); resolve(c.toDataURL("image/jpeg", 0.78)); };
     img.src = strokeDataUrl;
   });
 }
@@ -4238,40 +4514,58 @@ async function publishHandwrittenSolution() {
   };
   state.handwrittenSolutions[ps.set.id] = payload;
   saveAndBroadcast("hw_solution");
-  if (isFirebaseLive) {
-    fbDb.collection("handwrittenSolutions").doc(ps.set.id).set(payload).catch(() => {});
+  if (isFirebaseLive && fbDb) {
+    try {
+      await fbDb.collection("handwrittenSolutions").doc(ps.set.id).set(payload);
+      showToast("Đã đăng & đồng bộ bài chữa A4 lên Cloud cho 100% học sinh!", "success");
+    } catch (err) {
+      console.error("Firestore hw_solution error:", err);
+      showToast("Đã lưu cục bộ, nhưng lỗi đồng bộ Cloud (ảnh quá lớn hoặc lỗi quyền): " + err.message, "warn");
+    }
+  } else {
+    showToast("Đã đăng bài chữa A4 (chế độ cục bộ — kết nối Firebase để đồng bộ mọi máy)!", "success");
   }
   renderHandwrittenSolutionView(ps.set.id);
   renderManageSetsTable();
-  showToast("Đã đẩy bài chữa A4 lên", "success");
+  refreshAllViews();
 }
 
 function renderHandwrittenSolutionView(setId) {
   const box = document.getElementById("prac-handwritten-view");
   if (!box) return;
   const hw = state.handwrittenSolutions[setId];
-  const isStaff = state.user && (state.user.role === "teacher" || state.user.role === "admin");
+  const setObj = state.sets.find(s => s.id === setId) || state.pracSession.set;
+  const hasAccess = setObj ? canAccessSet(setObj).allowed : true;
 
-  if (!hw || !hw.pages || !hw.pages.length) {
-    box.style.display = "none";
-    return;
-  }
-  if (!isStaff && !state.pracSession.submitted) {
+  if (!hw || !hw.pages || !hw.pages.length || !hasAccess) {
     box.style.display = "none";
     return;
   }
 
-  const qs = state.pracSession.questions || [];
+  if (!canViewPracticeSolution(setId)) {
+    box.style.display = "block";
+    box.innerHTML = `
+      <div style="display:flex;align-items:center;gap:10px;padding:6px 4px;color:var(--muted);font-size:13.5px;">
+        <i class="fa-solid fa-lock" style="color:var(--warning);font-size:16px;"></i>
+        <span>Giáo viên đã đăng <strong>Đáp án chuẩn & Bài chữa bảng A4 (${hw.pages.length} trang)</strong>. Hãy hoàn thành và bấm <strong>Nộp & Chấm</strong> để mở khóa xem ngay!</span>
+      </div>`;
+    return;
+  }
+
+  const qs = state.pracSession.questions || (setObj ? setObj.questions : []) || [];
   const answerSummaryHtml = qs.length ? `
     <div style="margin:10px 0 14px;padding:10px 12px;border-radius:10px;background:var(--bg-base);border:1px solid var(--border);font-size:13px;">
-      <strong>Đáp án chuẩn của đề:</strong>
+      <strong>Bảng đáp án chuẩn của đề:</strong>
       <div style="display:flex;flex-wrap:wrap;gap:8px;margin-top:6px;">
         ${qs.map((q, i) => {
+          const qInfo = getQuestionLocalInfo(qs, i);
           let ansText = "";
           if (q.part === 1) ansText = "ABCD"[q.answer] || "A";
-          else if (q.part === 2) ansText = (q.statements || []).map((st, idx) => `${st.label}:${st.answer ? "Đ" : "S"}`).join(" ");
+          else if (q.part === 2) ansText = (q.statements || []).map(st => `${st.label}:${st.answer ? "Đ" : "S"}`).join(" ");
+          else if (q.part === 4) ansText = "Tự luận";
           else ansText = q.answer || "—";
-          return `<span class="chip chip-primary">Câu ${i + 1}: <strong>${escapeHtml(ansText)}</strong></span>`;
+          const lbl = q.part === 4 ? `TL ${qInfo.localNum}` : `${qInfo.meta.short.split("•")[0].trim()} - C${qInfo.localNum}`;
+          return `<span class="chip chip-primary">${lbl}: <strong>${escapeHtml(ansText)}</strong></span>`;
         }).join("")}
       </div>
     </div>` : "";
@@ -4279,8 +4573,8 @@ function renderHandwrittenSolutionView(setId) {
   box.style.display = "block";
   box.innerHTML = `
     <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;">
-      <strong><i class="fa-solid fa-pen-nib"></i> Đáp án & Chữa chi tiết A4 — ${escapeHtml(hw.teacherName || "Giáo viên")}</strong>
-      <span class="muted">${new Date(hw.updatedAt).toLocaleString("vi-VN")}</span>
+      <strong><i class="fa-solid fa-pen-nib"></i> Bài chữa chi tiết bảng A4 — ${escapeHtml(hw.teacherName || "Giáo viên")} (${hw.pages.length} trang)</strong>
+      <span class="chip chip-success"><i class="fa-solid fa-rotate"></i> Đồng bộ tự động • ${new Date(hw.updatedAt).toLocaleString("vi-VN")}</span>
     </div>
     ${answerSummaryHtml}
     <div class="handwritten-gallery">
