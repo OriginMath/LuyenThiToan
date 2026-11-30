@@ -1123,3 +1123,126 @@ input:checked + .slider:before { transform: translateX(17px); }
     overflow: hidden;
   }
 }
+
+
+/* ================= ĐỒNG BỘ CLOUD REALTIME PILL ================= */
+.sync-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 10px;
+  border-radius: 999px;
+  background: var(--surface-solid);
+  border: 1px solid var(--border);
+  font-size: 11.5px;
+  font-weight: 700;
+  color: var(--muted);
+  white-space: nowrap;
+}
+.sync-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--warning);
+  flex-shrink: 0;
+}
+.sync-pill.live {
+  border-color: rgba(16, 185, 129, 0.45);
+  color: var(--success);
+}
+.sync-pill.live .sync-dot {
+  background: var(--success);
+  box-shadow: 0 0 0 3px rgba(16, 185, 129, 0.25);
+}
+
+/* ================= PHÂN PHẦN MẠCH LẠC TRONG THANH BÊN PHẢI KHẢO THÍ & XEM LẠI ================= */
+.palette-sections {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.palette-part-block {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding-bottom: 10px;
+  border-bottom: 1px dashed var(--border);
+}
+.palette-part-block:last-child {
+  border-bottom: none;
+  padding-bottom: 0;
+}
+.palette-part-title {
+  font-size: 11.5px;
+  font-weight: 800;
+  color: var(--primary);
+  text-transform: uppercase;
+  letter-spacing: 0.3px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+.pal-btn.rev-ok {
+  background: var(--success);
+  color: #fff;
+  border-color: var(--success);
+}
+.pal-btn.rev-bad {
+  background: var(--danger);
+  color: #fff;
+  border-color: var(--danger);
+}
+.pal-btn.rev-essay {
+  background: #6366f1;
+  color: #fff;
+  border-color: #6366f1;
+}
+.lg-dot.rev-ok {
+  background: var(--success);
+  border-color: var(--success);
+}
+.lg-dot.rev-bad {
+  background: var(--danger);
+  border-color: var(--danger);
+}
+.lg-dot.rev-essay {
+  background: #6366f1;
+  border-color: #6366f1;
+}
+.strip-num.essay-num {
+  background: #6366f1;
+  color: #fff;
+  border-color: #6366f1;
+}
+@media (max-width: 640px) {
+  .sync-pill { display: none; }
+}
+/* ================= CHỐNG BÔI ĐEN & SAO CHÉP CÂU HỎI ================= */
+#practice-overlay,
+#exam-modal,
+#exam-review-overlay,
+.q-content,
+.options-grid,
+.tf-row,
+.solution-box,
+.essay-box {
+  -webkit-user-select: none;
+  -moz-user-select: none;
+  -ms-user-select: none;
+  user-select: none;
+  -webkit-touch-callout: none;
+}
+
+#practice-overlay input,
+#practice-overlay textarea,
+#practice-overlay [contenteditable="true"],
+#exam-modal input,
+#exam-modal textarea,
+#exam-review-overlay input,
+#exam-review-overlay textarea {
+  -webkit-user-select: text;
+  -moz-user-select: text;
+  -ms-user-select: text;
+  user-select: text;
+  -webkit-touch-callout: default;
+}
