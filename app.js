@@ -333,6 +333,9 @@ function initFirebase() {
     if (!firebase.apps.length) firebase.initializeApp(FIREBASE_CONFIG);
     fbAuth = firebase.auth();
     fbDb = firebase.firestore();
+    try {
+      fbDb.settings({ experimentalForceLongPolling: true, merge: true });
+    } catch (_) {}
     isFirebaseLive = true;
     if (statusEl) statusEl.textContent = "Cloud Realtime";
     if (statusPill) statusPill.classList.add("live");
@@ -438,6 +441,60 @@ function initFirebase() {
     console.error("Firebase init error:", e);
     if (statusEl) statusEl.textContent = "Lỗi kết nối Cloud";
     if (statusPill) statusPill.classList.remove("live");
+  }
+}
+
+
+async function forceCloudSyncNow(showFeedback = false) {
+  if (!isFirebaseLive || !fbDb) {
+    if (showFeedback) showToast("Chưa kết nối Firebase Cloud (kiểm tra lại FIREBASE_CONFIG trong app.js).", "warn");
+    return;
+  }
+  const getOpts = { source: "server" };
+  try {
+    const [uSnap, eSnap, sSnap, pSnap, hSnap, cDoc] = await Promise.all([
+      fbDb.collection("users").get(getOpts).catch(() => fbDb.collection("users").get()),
+      fbDb.collection("exams").get(getOpts).catch(() => fbDb.collection("exams").get()),
+      fbDb.collection("submissions").get(getOpts).catch(() => fbDb.collection("submissions").get()),
+      fbDb.collection("participants").get(getOpts).catch(() => fbDb.collection("participants").get()),
+      fbDb.collection("handwrittenSolutions").get(getOpts).catch(() => fbDb.collection("handwrittenSolutions").get()),
+      fbDb.collection("systemState").doc("classes").get(getOpts).catch(() => fbDb.collection("systemState").doc("classes").get())
+    ]);
+
+    if (uSnap) {
+      const nextMap = {};
+      uSnap.docs.forEach(d => { nextMap[d.id] = { uid: d.id, ...d.data() }; });
+      if (state.usersMap["admin-root"] && !nextMap["admin-root"]) nextMap["admin-root"] = state.usersMap["admin-root"];
+      state.usersMap = nextMap;
+      try { localStorage.setItem("om_v8_users_map", JSON.stringify(state.usersMap)); } catch (_) {}
+    }
+    if (eSnap) {
+      state.sets = eSnap.docs.map(d => ({ id: d.id, ...d.data() })).sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
+      try { localStorage.setItem("om_v8_sets", JSON.stringify(state.sets)); } catch (_) {}
+    }
+    if (sSnap) {
+      state.submissions = sSnap.docs.map(d => ({ id: d.id, ...d.data() })).sort((a, b) => (b.submittedAt || 0) - (a.submittedAt || 0));
+      try { localStorage.setItem("om_v8_subs", JSON.stringify(state.submissions)); } catch (_) {}
+    }
+    if (pSnap) {
+      state.participants = pSnap.docs.map(d => ({ id: d.id, ...d.data() })).sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
+      try { localStorage.setItem("om_v8_parts", JSON.stringify(state.participants)); } catch (_) {}
+    }
+    if (hSnap) {
+      const nextHw = {};
+      hSnap.docs.forEach(d => { nextHw[d.id] = d.data(); });
+      state.handwrittenSolutions = nextHw;
+      try { localStorage.setItem("om_v8_hw_sols", JSON.stringify(state.handwrittenSolutions)); } catch (_) {}
+    }
+    if (cDoc && cDoc.exists && cDoc.data()?.classesMap) {
+      state.classesMap = cDoc.data().classesMap;
+      try { localStorage.setItem("om_v8_classes_map", JSON.stringify(state.classesMap)); } catch (_) {}
+    }
+    refreshAllViews();
+    if (showFeedback) showToast("Đã đồng bộ dữ liệu mới nhất từ Cloud!", "success");
+  } catch (err) {
+    console.error("forceCloudSyncNow error:", err);
+    if (showFeedback) showToast("Lỗi đồng bộ Cloud: " + (err.message || err), "error");
   }
 }
 
@@ -850,7 +907,8 @@ async function handleAuthSubmit(e) {
       try {
         await fbDb.collection("users").doc(uid).set(profile, { merge: true });
       } catch (err) {
-        console.warn("Firestore register sync:", err);
+        console.error("Firestore register sync:", err);
+        showToast("Lỗi lưu tài khoản lên Cloud: " + (err.message || err), "error");
       }
     }
 
@@ -1398,6 +1456,12 @@ function syncStudentPickerToInput(containerId, inputId) {
 
 // ---------------- ĐIỀU HƯỚNG & DANH SÁCH ĐỀ ----------------
 function switchView(viewId) {
+  const targetEl = document.getElementById(`view-${viewId}`);
+  if (!targetEl) viewId = "dashboard";
+  const isStaff = state.user && (state.user.role === "admin" || state.user.role === "teacher");
+  if ((viewId === "studio" || viewId === "whiteboard") && !isStaff) {
+    viewId = "dashboard";
+  }
   try { localStorage.setItem("om_v8_active_view", viewId); } catch (_) {}
   document.querySelectorAll(".view").forEach(v => v.classList.remove("active"));
   document.querySelectorAll(".nav-item").forEach(n => n.classList.toggle("active", n.dataset.view === viewId));
@@ -1410,8 +1474,15 @@ function switchView(viewId) {
     renderManageSetsTable();
     renderStudentPicker("st-student-picker", []);
     populateTargetClassDropdown();
+    if (isFirebaseLive) forceCloudSyncNow(false);
   }
-  if (viewId === "history") renderHistory();
+  if (viewId === "history") {
+    renderHistory();
+    if (isFirebaseLive) forceCloudSyncNow(false);
+  }
+  if (viewId === "whiteboard") {
+    mountWhiteboardForMode("teaching");
+  }
 }
 
 function openGradeFilter(grade) {
@@ -1631,10 +1702,10 @@ function startPractice(setId, customQuestions = null, isRetryWrong = false) {
 
   const isStaff = state.user && (state.user.role === "teacher" || state.user.role === "admin");
   document.getElementById("prac-board-toggle-btn").style.display = isStaff ? "inline-flex" : "none";
-  const wbWrap = document.getElementById("teacher-board-wrap"); if (wbWrap) wbWrap.style.display = "none";
   if (isStaff) {
-    initTeacherWhiteboardOnce();
-    wbInitPagesForCurrentSet();
+    mountWhiteboardForMode("practice", true);
+    const wbWrap = document.getElementById("teacher-board-wrap");
+    if (wbWrap) wbWrap.style.display = "none";
   }
 
   const essayEl = document.getElementById("prac-essay-stage");
@@ -2597,14 +2668,21 @@ function renderReviewQuestion(animatePage = false) {
       </div>`;
   } else {
     const hw = state.handwrittenSolutions[sub.examId];
-    if (hw && hw.pages && hw.pages.length) {
+    const normPages = hw ? normalizeHwPages(hw.pages) : [];
+    if (hw && normPages.length) {
       solutionSection = `
         <div class="solution-box" style="margin-top:14px;">
-          <strong><i class="fa-solid fa-pen-nib"></i> Bài chữa bảng A4 của ${escapeHtml(hw.teacherName || "Giáo viên")}:</strong>
+          <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;">
+            <strong><i class="fa-solid fa-pen-nib"></i> Bài chữa bảng A4 của ${escapeHtml(hw.teacherName || "Giáo viên")} (${normPages.length} trang):</strong>
+            <button type="button" class="btn btn-primary btn-xs" onclick="exportHandwrittenSolutionPDF('${sub.examId}')">
+              <i class="fa-solid fa-file-pdf"></i> Tải PDF bài chữa
+            </button>
+          </div>
           <div class="handwritten-gallery" style="margin-top:10px;">
-            ${hw.pages.map((src, pIdx) => `
+            ${normPages.map((pg, pIdx) => `
               <div class="handwritten-page">
-                <img src="${src}" alt="Trang A4 ${pIdx + 1}" onclick="openImageZoomModal(this.src)" />
+                <div style="padding:5px 10px;background:var(--bg-base);border-bottom:1px solid var(--border);font-size:11.5px;font-weight:700;color:var(--primary);">${escapeHtml(pg.label || ("Trang " + (pIdx + 1)))}</div>
+                <img src="${pg.src}" alt="Trang A4 ${pIdx + 1}" onclick="openImageZoomModal(this.src)" />
               </div>`).join("")}
           </div>
         </div>`;
@@ -3318,10 +3396,20 @@ async function publishParsedExam() {
 }
 
 function switchStudioTab(tab, btn) {
+  const tabEl = document.getElementById(`studio-tab-${tab}`);
+  if (!tabEl) return;
+  try { localStorage.setItem("om_v8_studio_tab", tab); } catch (_) {}
   document.querySelectorAll(".studio-tab").forEach(t => t.classList.remove("active"));
-  document.getElementById(`studio-tab-${tab}`).classList.add("active");
-  btn.parentElement.querySelectorAll(".pill").forEach(p => p.classList.remove("active"));
-  btn.classList.add("active");
+  tabEl.classList.add("active");
+  if (btn && btn.parentElement) {
+    btn.parentElement.querySelectorAll(".pill").forEach(p => p.classList.remove("active"));
+    btn.classList.add("active");
+  } else {
+    document.querySelectorAll("#view-studio .filter-pills .pill").forEach(p => {
+      const oc = p.getAttribute("onclick") || "";
+      p.classList.toggle("active", oc.includes(`'${tab}'`));
+    });
+  }
   if (tab === "accounts") renderAccountsTable();
   if (tab === "manage") renderManageSetsTable();
   if (tab === "monitor") renderMonitorTable();
@@ -3816,6 +3904,29 @@ function drawMathShape(ctx, tool, x1, y1, x2, y2, color, size) {
   } else if (tool === "right-triangle") {
     ctx.beginPath(); ctx.moveTo(x1, y1); ctx.lineTo(x1, y2); ctx.lineTo(x2, y2); ctx.closePath(); ctx.stroke();
     ctx.strokeRect(x1, y2 - 12, 12, 12);
+  } else if (tool === "parallelogram") {
+    const dx = (x2 - x1) * 0.22;
+    ctx.beginPath();
+    ctx.moveTo(x1 + dx, y1); ctx.lineTo(x2, y1); ctx.lineTo(x2 - dx, y2); ctx.lineTo(x1, y2);
+    ctx.closePath(); ctx.stroke();
+  } else if (tool === "trapezoid") {
+    const dx = (x2 - x1) * 0.2;
+    ctx.beginPath();
+    ctx.moveTo(x1 + dx, y1); ctx.lineTo(x2 - dx, y1); ctx.lineTo(x2, y2); ctx.lineTo(x1, y2);
+    ctx.closePath(); ctx.stroke();
+  } else if (["pentagon", "hexagon", "heptagon", "octagon"].includes(tool)) {
+    const sidesMap = { pentagon: 5, hexagon: 6, heptagon: 7, octagon: 8 };
+    const n = sidesMap[tool];
+    const cx = (x1 + x2) / 2, cy = (y1 + y2) / 2;
+    const rx = Math.max(2, Math.abs(x2 - x1) / 2), ry = Math.max(2, Math.abs(y2 - y1) / 2);
+    ctx.beginPath();
+    for (let k = 0; k < n; k++) {
+      const ang = -Math.PI / 2 + (k * 2 * Math.PI) / n;
+      const px = cx + rx * Math.cos(ang);
+      const py = cy + ry * Math.sin(ang);
+      if (k === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
+    }
+    ctx.closePath(); ctx.stroke();
   } else if (tool === "axis-xy") {
     const cx = (x1 + x2) / 2, cy = (y1 + y2) / 2;
     ctx.beginPath(); ctx.moveTo(x1, cy); ctx.lineTo(x2, cy); ctx.moveTo(cx, y2); ctx.lineTo(cx, y1); ctx.stroke();
@@ -4253,7 +4364,7 @@ function initTeacherWhiteboardOnce() {
       return;
     }
 
-    if (["line", "dashed", "arrow", "double-arrow", "rect", "circle", "ellipse", "diamond", "triangle", "right-triangle", "axis-xy"].includes(wbState.tool)) {
+    if (["line", "dashed", "arrow", "double-arrow", "rect", "parallelogram", "trapezoid", "circle", "ellipse", "diamond", "triangle", "right-triangle", "pentagon", "hexagon", "heptagon", "octagon", "axis-xy"].includes(wbState.tool)) {
       const sh = {
         kind: "shape",
         shape: wbState.tool,
@@ -4331,9 +4442,64 @@ function setWbBgMode(mode) {
   if (wbState.ready && wbState.bgCtx) drawA4PaperPattern(wbState.bgCtx, wbState.bgCanvas.width, wbState.bgCanvas.height, mode);
 }
 
+wbState.mode = "practice";
+wbState.practicePages = [{ strokes: [], dataUrl: "", qLabel: "" }];
+wbState.teachingPages = [{ strokes: [], dataUrl: "", qLabel: "" }];
+
+function getCurrentPracticeQLabel() {
+  const ps = state.pracSession;
+  if (!ps.active || !ps.questions || !ps.questions.length) return "";
+  const q = ps.questions[ps.idx];
+  if (!q) return "";
+  const info = getQuestionLocalInfo(ps.questions, ps.idx);
+  return q.part === 4
+    ? `Câu tự luận ${info.localNum} (${info.meta.short})`
+    : `Câu ${info.localNum} (${info.meta.short})`;
+}
+
+function mountWhiteboardForMode(mode = "practice", resetPractice = false) {
+  const wrap = document.getElementById("teacher-board-wrap");
+  const slot = mode === "teaching"
+    ? document.getElementById("teaching-board-host")
+    : document.getElementById("practice-board-slot");
+  if (!wrap || !slot) return;
+
+  if (wbState.ready) {
+    wbSaveCurrentPageSnapshot();
+    if (wbState.mode === "teaching") wbState.teachingPages = wbState.pages;
+    else wbState.practicePages = wbState.pages;
+  }
+
+  slot.appendChild(wrap);
+  wbState.mode = mode;
+  const pubBtn = document.getElementById("wb-publish-hw-btn");
+  if (pubBtn) pubBtn.style.display = mode === "practice" ? "inline-flex" : "none";
+
+  initTeacherWhiteboardOnce();
+
+  if (mode === "teaching") {
+    wrap.style.display = "block";
+    wbState.pages = wbState.teachingPages && wbState.teachingPages.length
+      ? wbState.teachingPages
+      : [{ strokes: [], dataUrl: "", qLabel: "Trang 1" }];
+    wbLoadPage(Math.min(wbState.pageIdx, wbState.pages.length - 1));
+  } else {
+    if (resetPractice) {
+      wbState.practicePages = [{ strokes: [], dataUrl: "", qLabel: getCurrentPracticeQLabel() }];
+      wbState.pages = wbState.practicePages;
+      wbLoadPage(0);
+    } else {
+      wbState.pages = wbState.practicePages && wbState.practicePages.length
+        ? wbState.practicePages
+        : [{ strokes: [], dataUrl: "", qLabel: getCurrentPracticeQLabel() }];
+      wbLoadPage(Math.min(wbState.pageIdx, wbState.pages.length - 1));
+    }
+  }
+}
+
 function wbInitPagesForCurrentSet() {
   if (!wbState.ready) return;
-  wbState.pages = [{ strokes: [], dataUrl: "" }];
+  wbState.pages = [{ strokes: [], dataUrl: "", qLabel: getCurrentPracticeQLabel() }];
   wbState.pageIdx = 0;
   wbState.strokes = [];
   wbState.redoStack = [];
@@ -4344,10 +4510,17 @@ function wbInitPagesForCurrentSet() {
 
 function wbSaveCurrentPageSnapshot() {
   if (!wbState.ready) return;
+  const existing = wbState.pages[wbState.pageIdx] || {};
+  const autoLabel = wbState.mode === "practice"
+    ? (existing.qLabel || getCurrentPracticeQLabel() || `Trang ${wbState.pageIdx + 1}`)
+    : `Trang ${wbState.pageIdx + 1}`;
   wbState.pages[wbState.pageIdx] = {
     strokes: [...wbState.strokes],
-    dataUrl: wbState.mainCanvas.toDataURL()
+    dataUrl: wbState.mainCanvas.toDataURL(),
+    qLabel: wbState.strokes.length ? autoLabel : (existing.qLabel || "")
   };
+  if (wbState.mode === "teaching") wbState.teachingPages = wbState.pages;
+  else wbState.practicePages = wbState.pages;
 }
 
 function wbLoadPage(idx) {
@@ -4363,7 +4536,8 @@ function wbLoadPage(idx) {
 function wbAddPage() {
   if (!wbState.ready) return;
   wbSaveCurrentPageSnapshot();
-  wbState.pages.push({ strokes: [], dataUrl: "" });
+  const lbl = wbState.mode === "practice" ? getCurrentPracticeQLabel() : `Trang ${wbState.pages.length + 1}`;
+  wbState.pages.push({ strokes: [], dataUrl: "", qLabel: lbl });
   wbLoadPage(wbState.pages.length - 1);
   showToast(`Đã thêm trang A4 thứ ${wbState.pages.length}`, "info");
 }
@@ -4498,13 +4672,98 @@ function composePageForPublish(strokeDataUrl) {
   });
 }
 
+function normalizeHwPages(pages) {
+  return (pages || []).map((item, idx) => {
+    if (typeof item === "string") return { src: item, label: `Trang ${idx + 1}` };
+    return { src: item.src || "", label: item.label || `Trang ${idx + 1}` };
+  }).filter(p => p.src);
+}
+
+async function generateHandwrittenPDF(titleText, pagesList, fileName) {
+  if (!window.jspdf || !window.jspdf.jsPDF) {
+    return showToast("Đang tải thư viện xuất PDF, vui lòng thử lại sau 2 giây!", "warn");
+  }
+  const validPages = normalizeHwPages(pagesList);
+  if (!validPages.length) {
+    return showToast("Chưa có trang viết tay nào có nội dung để xuất PDF!", "warn");
+  }
+  const { jsPDF } = window.jspdf;
+  const pdf = new jsPDF({ orientation: "landscape", unit: "mm", format: "a4" });
+  const pageW = pdf.internal.pageSize.getWidth();
+  const pageH = pdf.internal.pageSize.getHeight();
+
+  validPages.forEach((pg, idx) => {
+    if (idx > 0) pdf.addPage();
+    // Thanh tiêu đề trên cùng của mỗi trang PDF ghi rõ tên đề + thứ tự câu
+    pdf.setFillColor(15, 23, 42);
+    pdf.rect(0, 0, pageW, 13, "F");
+    pdf.setTextColor(255, 255, 255);
+    pdf.setFontSize(11);
+    const cleanTitle = String(titleText || "ORIGIN MATH").normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/đ/g, "d").replace(/Đ/g, "D");
+    const cleanLabel = String(pg.label || `Trang ${idx + 1}`).normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/đ/g, "d").replace(/Đ/g, "D");
+    pdf.text(`${cleanTitle}  |  ${cleanLabel}`, 8, 8.5);
+    pdf.text(`Trang ${idx + 1}/${validPages.length}`, pageW - 28, 8.5);
+
+    const marginX = 6, topY = 16, availW = pageW - marginX * 2, availH = pageH - topY - 6;
+    const ratio = 1240 / 877;
+    let drawW = availW, drawH = drawW / ratio;
+    if (drawH > availH) { drawH = availH; drawW = drawH * ratio; }
+    const xPos = (pageW - drawW) / 2;
+    pdf.addImage(pg.src, "JPEG", xPos, topY, drawW, drawH);
+  });
+
+  pdf.save(fileName || `OriginMath_BaiChua_${Date.now()}.pdf`);
+  showToast(`Đã xuất file PDF gồm ${validPages.length} trang viết tay!`, "success");
+}
+
+async function exportCurrentWhiteboardPDF() {
+  if (!wbState.ready) return;
+  wbSaveCurrentPageSnapshot();
+  const nonEmpty = wbState.pages.filter(p => p && p.strokes && p.strokes.length > 0);
+  if (!nonEmpty.length) {
+    return showToast("Bảng đang trống, chưa có nét viết nào để xuất PDF!", "warn");
+  }
+  const composed = [];
+  for (let i = 0; i < nonEmpty.length; i++) {
+    const pObj = nonEmpty[i];
+    const src = await composePageForPublish(pObj.dataUrl || "");
+    composed.push({ src, label: pObj.qLabel || `Trang ${i + 1}` });
+  }
+  const isTeaching = wbState.mode === "teaching";
+  const title = isTeaching
+    ? (document.getElementById("tb-lesson-title")?.value.trim() || "Bai giang Origin Math")
+    : (state.pracSession.set?.title || "Chua de Origin Math");
+  const code = isTeaching ? "BaiGiang" : (state.pracSession.set?.code || "ChuaDe");
+  await generateHandwrittenPDF(title, composed, `OriginMath_${code}_VietTay.pdf`);
+}
+
+async function exportHandwrittenSolutionPDF(setId) {
+  const hw = state.handwrittenSolutions[setId];
+  const setObj = state.sets.find(s => s.id === setId) || state.pracSession.set;
+  if (!hw || !hw.pages || !hw.pages.length) {
+    return showToast("Chưa có bài chữa bảng A4 để xuất PDF!", "warn");
+  }
+  if (!canViewPracticeSolution(setId)) {
+    return showToast("Hãy hoàn thành và nộp bài để mở khóa xuất PDF bài chữa!", "warn");
+  }
+  const title = setObj ? setObj.title : "Chua de Origin Math";
+  const code = setObj ? setObj.code : "ChuaDe";
+  await generateHandwrittenPDF(title, hw.pages, `OriginMath_${code}_BaiChuaA4.pdf`);
+}
+
 async function publishHandwrittenSolution() {
   const ps = state.pracSession;
   if (!ps.set || !wbState.ready) return;
   wbSaveCurrentPageSnapshot();
+  const nonEmpty = wbState.pages.filter(p => p && p.strokes && p.strokes.length > 0);
+  if (!nonEmpty.length) {
+    return showToast("Bạn chưa viết gì lên bảng A4 để đăng bài chữa!", "warn");
+  }
   const composedPages = [];
-  for (const pObj of wbState.pages) {
-    composedPages.push(await composePageForPublish(pObj?.dataUrl || ""));
+  for (let i = 0; i < nonEmpty.length; i++) {
+    const pObj = nonEmpty[i];
+    const src = await composePageForPublish(pObj.dataUrl || "");
+    composedPages.push({ src, label: pObj.qLabel || `Trang ${i + 1}` });
   }
   const payload = {
     setId: ps.set.id,
@@ -4517,13 +4776,13 @@ async function publishHandwrittenSolution() {
   if (isFirebaseLive && fbDb) {
     try {
       await fbDb.collection("handwrittenSolutions").doc(ps.set.id).set(payload);
-      showToast("Đã đăng & đồng bộ bài chữa A4 lên Cloud cho 100% học sinh!", "success");
+      showToast(`Đã đăng & đồng bộ ${composedPages.length} trang bài chữa A4 lên Cloud!`, "success");
     } catch (err) {
       console.error("Firestore hw_solution error:", err);
-      showToast("Đã lưu cục bộ, nhưng lỗi đồng bộ Cloud (ảnh quá lớn hoặc lỗi quyền): " + err.message, "warn");
+      showToast("Đã lưu cục bộ, nhưng lỗi đồng bộ Cloud: " + err.message, "warn");
     }
   } else {
-    showToast("Đã đăng bài chữa A4 (chế độ cục bộ — kết nối Firebase để đồng bộ mọi máy)!", "success");
+    showToast("Đã đăng bài chữa A4 (chế độ cục bộ)!", "success");
   }
   renderHandwrittenSolutionView(ps.set.id);
   renderManageSetsTable();
@@ -4536,8 +4795,9 @@ function renderHandwrittenSolutionView(setId) {
   const hw = state.handwrittenSolutions[setId];
   const setObj = state.sets.find(s => s.id === setId) || state.pracSession.set;
   const hasAccess = setObj ? canAccessSet(setObj).allowed : true;
+  const normPages = hw ? normalizeHwPages(hw.pages) : [];
 
-  if (!hw || !hw.pages || !hw.pages.length || !hasAccess) {
+  if (!hw || !normPages.length || !hasAccess) {
     box.style.display = "none";
     return;
   }
@@ -4547,7 +4807,7 @@ function renderHandwrittenSolutionView(setId) {
     box.innerHTML = `
       <div style="display:flex;align-items:center;gap:10px;padding:6px 4px;color:var(--muted);font-size:13.5px;">
         <i class="fa-solid fa-lock" style="color:var(--warning);font-size:16px;"></i>
-        <span>Giáo viên đã đăng <strong>Đáp án chuẩn & Bài chữa bảng A4 (${hw.pages.length} trang)</strong>. Hãy hoàn thành và bấm <strong>Nộp & Chấm</strong> để mở khóa xem ngay!</span>
+        <span>Giáo viên đã đăng <strong>Đáp án chuẩn & Bài chữa bảng A4 (${normPages.length} trang)</strong>. Hãy hoàn thành và bấm <strong>Nộp & Chấm</strong> để mở khóa xem & tải PDF ngay!</span>
       </div>`;
     return;
   }
@@ -4573,14 +4833,22 @@ function renderHandwrittenSolutionView(setId) {
   box.style.display = "block";
   box.innerHTML = `
     <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;">
-      <strong><i class="fa-solid fa-pen-nib"></i> Bài chữa chi tiết bảng A4 — ${escapeHtml(hw.teacherName || "Giáo viên")} (${hw.pages.length} trang)</strong>
-      <span class="chip chip-success"><i class="fa-solid fa-rotate"></i> Đồng bộ tự động • ${new Date(hw.updatedAt).toLocaleString("vi-VN")}</span>
+      <strong><i class="fa-solid fa-pen-nib"></i> Bài chữa chi tiết bảng A4 — ${escapeHtml(hw.teacherName || "Giáo viên")} (${normPages.length} trang)</strong>
+      <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
+        <button type="button" class="btn btn-primary btn-xs" onclick="exportHandwrittenSolutionPDF('${setId}')">
+          <i class="fa-solid fa-file-pdf"></i> Tải file PDF bài chữa
+        </button>
+        <span class="chip chip-success"><i class="fa-solid fa-rotate"></i> ${new Date(hw.updatedAt).toLocaleString("vi-VN")}</span>
+      </div>
     </div>
     ${answerSummaryHtml}
     <div class="handwritten-gallery">
-      ${hw.pages.map((src, idx) => `
+      ${normPages.map((pg, idx) => `
         <div class="handwritten-page">
-          <img src="${src}" alt="Trang A4 ${idx + 1}" onclick="openImageZoomModal(this.src)" />
+          <div style="padding:6px 12px;background:var(--bg-base);border-bottom:1px solid var(--border);font-size:12px;font-weight:700;color:var(--primary);">
+            ${escapeHtml(pg.label || ("Trang " + (idx + 1)))}
+          </div>
+          <img src="${pg.src}" alt="${escapeHtml(pg.label || ("Trang A4 " + (idx + 1)))}" onclick="openImageZoomModal(this.src)" />
         </div>`).join("")}
     </div>
   `;
@@ -4689,6 +4957,8 @@ async function adminFullSystemReset() {
   if (!state.user || state.user.role !== "admin") return;
   if (!confirm("XÁC NHẬN RESET TOÀN BỘ WEB 100%?\nTất cả tài khoản học sinh, giáo viên, đề thi, lớp học, lịch sử thi và bộ nhớ đệm sẽ bị xóa sạch để bắt đầu lại từ đầu!")) return;
 
+  showToast("Đang xóa toàn bộ dữ liệu và khởi động lại web...", "warn");
+
   const adminKeep = {
     uid: "admin-root",
     name: "Quản trị viên",
@@ -4703,14 +4973,17 @@ async function adminFullSystemReset() {
 
   if (isFirebaseLive && fbDb) {
     const cols = ["users", "exams", "submissions", "participants", "handwrittenSolutions", "systemState"];
-    for (const c of cols) {
+    const wipePromise = Promise.all(cols.map(async (c) => {
       try {
         const snap = await fbDb.collection(c).get();
-        const batch = fbDb.batch();
-        snap.docs.forEach(d => batch.delete(d.ref));
-        await batch.commit();
+        if (!snap.empty) {
+          const batch = fbDb.batch();
+          snap.docs.forEach(d => batch.delete(d.ref));
+          await batch.commit();
+        }
       } catch (_) {}
-    }
+    }));
+    await Promise.race([wipePromise, new Promise(res => setTimeout(res, 4000))]);
   }
 
   Object.keys(localStorage).forEach(k => {
@@ -4718,22 +4991,13 @@ async function adminFullSystemReset() {
   });
   sessionStorage.clear();
 
-  state.usersMap = { "admin-root": adminKeep };
-  state.user = adminKeep;
-  state.sets = [];
-  state.submissions = [];
-  state.participants = [];
-  state.handwrittenSolutions = {};
-  state.classesMap = { "10": [], "11": [], "12": [], "THPTQG": [], "HSG": [] };
-  state.prefs = { ...DEFAULT_PREFS };
+  localStorage.setItem("om_v8_users_map", JSON.stringify({ "admin-root": adminKeep }));
+  localStorage.setItem("om_v8_user", JSON.stringify(adminKeep));
+  localStorage.setItem("om_v8_active_view", "dashboard");
   localStorage.setItem("om_app_build_ver", APP_BUILD_VERSION);
 
-  saveAndBroadcast("full_reset");
-  applyPreferences();
-  renderUserUI();
-  refreshAllViews();
-  switchView("dashboard");
-  showToast("Đã RESET toàn bộ hệ thống về trạng thái ban đầu 100%!", "success");
+  if (syncChannel) syncChannel.postMessage({ type: "full_reset", ts: Date.now() });
+  window.location.reload();
 }
 
 window.addEventListener("DOMContentLoaded", () => {
@@ -4743,8 +5007,16 @@ window.addEventListener("DOMContentLoaded", () => {
   refreshAllViews();
   try {
     const savedView = localStorage.getItem("om_v8_active_view");
-    if (savedView && document.getElementById("view-" + savedView)) {
+    if (savedView === "profile" && state.user) {
+      openProfileView();
+    } else if (savedView && document.getElementById("view-" + savedView)) {
       switchView(savedView);
+      if (savedView === "studio") {
+        const savedTab = localStorage.getItem("om_v8_studio_tab");
+        if (savedTab && document.getElementById("studio-tab-" + savedTab)) {
+          switchStudioTab(savedTab, null);
+        }
+      }
     }
   } catch (_) {}
   initWordDropzone();
