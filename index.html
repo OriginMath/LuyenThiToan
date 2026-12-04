@@ -17,12 +17,13 @@
 
   <script src="https://cdn.jsdelivr.net/npm/jszip@3.10.1/dist/jszip.min.js"></script>
   <script src="https://unpkg.com/docx@8.5.0/build/index.umd.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
 
   <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-app-compat.js"></script>
   <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-auth-compat.js"></script>
   <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore-compat.js"></script>
 
-  <link rel="stylesheet" href="styles.css" />
+  <link rel="stylesheet" href="styles.css?v=16" />
 </head>
 <body>
   <div id="custom-bg-layer"></div>
@@ -77,6 +78,9 @@
         <button class="nav-item staff-only" data-view="studio" onclick="switchView('studio')" style="display:none;">
           <i class="fa-solid fa-chalkboard-user"></i><span class="nav-label">Quản lý & Ra đề</span>
         </button>
+        <button class="nav-item staff-only" data-view="whiteboard" onclick="switchView('whiteboard')" style="display:none;">
+          <i class="fa-solid fa-chalkboard"></i><span class="nav-label">Bảng dạy học</span>
+        </button>
       </nav>
     </aside>
 
@@ -101,7 +105,7 @@
           </div>
         </div>
         <div class="topbar-right">
-          <span class="sync-pill" id="sync-status-pill" style="display:none;" title="Trạng thái đồng bộ dữ liệu thời gian thực (Chỉ Quản trị viên thấy)">
+          <span class="sync-pill" id="sync-status-pill" style="display:none;cursor:pointer;" onclick="forceCloudSyncNow(true)" title="Bấm để đồng bộ lại dữ liệu Cloud ngay (Chỉ Quản trị viên thấy)">
             <span class="sync-dot" id="sync-status-dot"></span>
             <span id="sync-status-text">Local</span>
           </span>
@@ -596,6 +600,7 @@
                   <option value="teacher">Giáo viên</option>
                 </select>
                 <input type="text" id="account-search" class="input-sm" placeholder="Tìm học sinh, giáo viên..." oninput="renderAccountsTable()" />
+                <button type="button" class="btn btn-primary btn-xs" onclick="forceCloudSyncNow(true)" title="Tải lại danh sách tài khoản mới nhất từ Cloud"><i class="fa-solid fa-rotate"></i> Đồng bộ ngay</button>
               </div>
             </div>
             <div class="table-wrap">
@@ -654,7 +659,17 @@
         </div>
       </main>
 
-      
+      <!-- VIEW 7: BẢNG DẠY HỌC CHUẨN SCRBLE INK (CHỈ GIÁO VIÊN & QUẢN TRỊ) -->
+      <main class="view" id="view-whiteboard">
+        <div class="view-head">
+          <h2><i class="fa-solid fa-chalkboard"></i> Bảng dạy học A4 (Scrble Ink)</h2>
+          <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
+            <input type="text" id="tb-lesson-title" class="input-sm" style="min-width:220px;" placeholder="Tên bài giảng (dùng khi xuất PDF)..." />
+          </div>
+        </div>
+        <div id="teaching-board-host"></div>
+      </main>
+
     </div>
   </div>
 
@@ -695,6 +710,7 @@
       <div class="prac-card glass" id="prac-essay-stage" style="display:none;"></div>
 
       <!-- BẢNG VIẾT CHỮA ĐỀ A4 — GIAO DIỆN CHUẨN SCRBLE INK -->
+      <div id="practice-board-slot">
       <div class="prac-board-card glass" id="teacher-board-wrap" style="display:none;">
         <div class="scrble-topbar">
           <div class="scrble-group">
@@ -795,7 +811,7 @@
                 <i class="fa-solid fa-shapes"></i>
               </button>
               <div class="scrble-popover scrble-shapes-pop" id="scrble-shapes-popover" onclick="event.stopPropagation()">
-                <div class="scrble-shapes-grid">
+                <div class="scrble-shapes-grid" style="grid-template-columns:repeat(4,1fr);">
                   <button type="button" class="scrble-shape-cell" onclick="pickShapeOrText('text')" title="Gõ văn bản (T)"><strong>T</strong></button>
                   <button type="button" class="scrble-shape-cell" onclick="pickShapeOrText('line')" title="Đoạn thẳng"><i class="fa-solid fa-slash"></i></button>
                   <button type="button" class="scrble-shape-cell" onclick="pickShapeOrText('dashed')" title="Nét đứt"><i class="fa-solid fa-ellipsis"></i></button>
@@ -803,11 +819,17 @@
                   <button type="button" class="scrble-shape-cell" onclick="pickShapeOrText('double-arrow')" title="Mũi tên hai chiều"><i class="fa-solid fa-arrows-left-right"></i></button>
                   <button type="button" class="scrble-shape-cell" onclick="pickShapeOrText('circle')" title="Hình tròn"><i class="fa-regular fa-circle"></i></button>
                   <button type="button" class="scrble-shape-cell" onclick="pickShapeOrText('ellipse')" title="Hình Elip">⬭</button>
-                  <button type="button" class="scrble-shape-cell" onclick="pickShapeOrText('rect')" title="Hình chữ nhật"><i class="fa-regular fa-square"></i></button>
+                  <button type="button" class="scrble-shape-cell" onclick="pickShapeOrText('axis-xy')" title="Hệ trục tọa độ Oxy">Oxy</button>
                   <button type="button" class="scrble-shape-cell" onclick="pickShapeOrText('triangle')" title="Tam giác">△</button>
                   <button type="button" class="scrble-shape-cell" onclick="pickShapeOrText('right-triangle')" title="Tam giác vuông">⊿</button>
+                  <button type="button" class="scrble-shape-cell" onclick="pickShapeOrText('rect')" title="Tứ giác / Hình chữ nhật"><i class="fa-regular fa-square"></i></button>
+                  <button type="button" class="scrble-shape-cell" onclick="pickShapeOrText('parallelogram')" title="Hình bình hành">▱</button>
+                  <button type="button" class="scrble-shape-cell" onclick="pickShapeOrText('trapezoid')" title="Hình thang">⏢</button>
                   <button type="button" class="scrble-shape-cell" onclick="pickShapeOrText('diamond')" title="Hình thoi">◇</button>
-                  <button type="button" class="scrble-shape-cell" onclick="pickShapeOrText('axis-xy')" title="Hệ trục tọa độ Oxy">Oxy</button>
+                  <button type="button" class="scrble-shape-cell" onclick="pickShapeOrText('pentagon')" title="Ngũ giác đều (5 cạnh)">⬠</button>
+                  <button type="button" class="scrble-shape-cell" onclick="pickShapeOrText('hexagon')" title="Lục giác đều (6 cạnh)">⬡</button>
+                  <button type="button" class="scrble-shape-cell" onclick="pickShapeOrText('heptagon')" title="Thất giác đều (7 cạnh)">7G</button>
+                  <button type="button" class="scrble-shape-cell" onclick="pickShapeOrText('octagon')" title="Bát giác đều (8 cạnh)">8G</button>
                 </div>
               </div>
             </div>
@@ -832,7 +854,8 @@
             </select>
             <button type="button" class="scrble-icon-btn" onclick="clearWhiteboard()" title="Xóa trang"><i class="fa-solid fa-trash"></i></button>
             <button type="button" class="scrble-icon-btn" onclick="toggleWbFullscreen()" title="Toàn màn hình"><i class="fa-solid fa-expand"></i></button>
-            <button type="button" class="btn btn-success btn-xs" onclick="publishHandwrittenSolution()"><i class="fa-solid fa-cloud-arrow-up"></i> Đăng bài chữa</button>
+            <button type="button" class="btn btn-primary btn-xs" id="wb-export-pdf-btn" onclick="exportCurrentWhiteboardPDF()" title="Xuất các trang có viết ra file PDF"><i class="fa-solid fa-file-pdf"></i> Xuất PDF</button>
+            <button type="button" class="btn btn-success btn-xs" id="wb-publish-hw-btn" onclick="publishHandwrittenSolution()"><i class="fa-solid fa-cloud-arrow-up"></i> Đăng bài chữa</button>
           </div>
         </div>
 
@@ -845,6 +868,7 @@
         </div>
       </div>
 
+      </div>
       <!-- BÀI CHỮA VIẾT TAY CỦA GIÁO VIÊN HIỂN THỊ DƯỚI ĐỀ CHO HỌC SINH -->
       <div class="prac-card glass" id="prac-handwritten-view" style="display:none;"></div>
     </div>
@@ -1094,6 +1118,6 @@
   </footer>
 
   <div id="toast-container" class="toast-container"></div>
-  <script src="app.js"></script>
+  <script src="app.js?v=16"></script>
 </body>
 </html>
