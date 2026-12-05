@@ -240,6 +240,7 @@ const state = {
   submissions: JSON.parse(localStorage.getItem("om_v8_subs") || "[]"),
   participants: JSON.parse(localStorage.getItem("om_v8_parts") || "[]"),
   handwrittenSolutions: JSON.parse(localStorage.getItem("om_v8_hw_sols") || "{}"),
+  savedLessons: JSON.parse(localStorage.getItem("om_v8_saved_lessons") || "{}"),
   classesMap: JSON.parse(localStorage.getItem("om_v8_classes_map") || "{\"10\":[],\"11\":[],\"12\":[],\"THPTQG\":[],\"HSG\":[]}"),
   prefs: { ...DEFAULT_PREFS, ...JSON.parse(localStorage.getItem("om_v8_prefs") || "{}") },
   parsedWordQuestions: [],
@@ -268,6 +269,7 @@ function reloadStateFromStorage() {
   state.submissions = JSON.parse(localStorage.getItem("om_v8_subs") || "[]");
   state.participants = JSON.parse(localStorage.getItem("om_v8_parts") || "[]");
   state.handwrittenSolutions = JSON.parse(localStorage.getItem("om_v8_hw_sols") || "{}");
+  state.savedLessons = JSON.parse(localStorage.getItem("om_v8_saved_lessons") || "{}");
   state.classesMap = JSON.parse(localStorage.getItem("om_v8_classes_map") || "{\"10\":[],\"11\":[],\"12\":[],\"THPTQG\":[],\"HSG\":[]}");
 
   if (state.user) {
@@ -301,6 +303,7 @@ function saveAndBroadcast(type = "sync") {
     localStorage.setItem("om_v8_subs", JSON.stringify(state.submissions));
     localStorage.setItem("om_v8_parts", JSON.stringify(state.participants));
     localStorage.setItem("om_v8_hw_sols", JSON.stringify(state.handwrittenSolutions));
+    localStorage.setItem("om_v8_saved_lessons", JSON.stringify(state.savedLessons));
     localStorage.setItem("om_v8_classes_map", JSON.stringify(state.classesMap));
     localStorage.setItem("om_v8_prefs", JSON.stringify(state.prefs));
   } catch (err) {
@@ -408,6 +411,14 @@ function initFirebase() {
         renderReviewQuestion();
       }
     }, (err) => console.warn("HandwrittenSolutions sync error:", err));
+
+    fbDb.collection("savedLessons").onSnapshot((snap) => {
+      const nextLessons = {};
+      snap.docs.forEach(d => { nextLessons[d.id] = { id: d.id, ...d.data() }; });
+      state.savedLessons = nextLessons;
+      try { localStorage.setItem("om_v8_saved_lessons", JSON.stringify(state.savedLessons)); } catch (_) {}
+      renderSavedLessonsDropdown();
+    }, (err) => console.warn("SavedLessons sync error:", err));
 
     fbAuth.onAuthStateChanged(async (fbUser) => {
       if (!fbUser) {
@@ -1155,6 +1166,43 @@ async function createTeacherAccount(e) {
   showToast(`Đã cấp tài khoản Giáo viên ${name} (@${username})`, "success");
 }
 
+async function createStudentAccount(e) {
+  e.preventDefault();
+  if (!state.user || state.user.role !== "admin") return;
+  const name = document.getElementById("s-name").value.trim();
+  const username = document.getElementById("s-username").value.trim().toLowerCase();
+  if (!USERNAME_REGEX.test(username)) return showToast("Tên đăng nhập chỉ gồm a-z, 0-9, _ (4-24 ký tự).", "error");
+  const grade = document.getElementById("s-grade").value;
+  const gender = document.getElementById("s-gender").value;
+  const pass = document.getElementById("s-pass").value;
+  if (pass.length < 6) return showToast("Mật khẩu tối thiểu 6 ký tự!", "warn");
+
+  const dup = Object.values(state.usersMap).some(u => (u.username || "").toLowerCase() === username);
+  if (dup) return showToast("Tên người dùng này đã tồn tại!", "error");
+
+  const uid = "stu-" + username;
+  const passHash = await CryptoEngine.pbkdf2Hex(`${username}::${pass}`, _OM_VAULT.s2, 1000);
+  const student = {
+    uid, name, username, grade, gender, dob: "",
+    role: "student", grantedTracks: [],
+    avatar: getDefaultAvatar(gender), passHash,
+    createdAt: Date.now()
+  };
+  state.usersMap[uid] = student;
+  saveAndBroadcast("student_create");
+  if (isFirebaseLive && fbDb) {
+    try {
+      await fbDb.collection("users").doc(uid).set(student, { merge: true });
+    } catch (err) {
+      showToast("Lỗi đồng bộ Cloud: " + (err.message || err), "error");
+    }
+  }
+  renderAccountsTable();
+  renderClassManagerUI();
+  e.target.reset();
+  showToast(`Đã cấp tài khoản Học sinh ${name} (@${username})`, "success");
+}
+
 function renderAccountsTable() {
   const tbody = document.getElementById("accounts-tbody");
   if (!tbody) return;
@@ -1482,6 +1530,7 @@ function switchView(viewId) {
   }
   if (viewId === "whiteboard") {
     mountWhiteboardForMode("teaching");
+    renderSavedLessonsDropdown();
   }
 }
 
@@ -1552,8 +1601,8 @@ function refreshAllViews() {
 
   const emptyMsg = `<div class="panel glass muted" style="grid-column:1/-1;text-align:center;padding:18px;">Chưa có đề nào.</div>`;
   document.getElementById("dashboard-exams-list").innerHTML = state.sets.length ? state.sets.slice(0, 6).map(setCardHTML).join("") : emptyMsg;
-  renderPracticeCatalog("ALL");
-  renderExamCatalog("ALL");
+  renderPracticeCatalog(localStorage.getItem("om_v8_practice_grade") || "ALL");
+  renderExamCatalog(localStorage.getItem("om_v8_exam_grade") || "ALL");
   renderHistory();
   renderMonitorTable();
   renderManageSetsTable();
@@ -1561,13 +1610,27 @@ function refreshAllViews() {
 }
 
 function renderPracticeCatalog(grade = "ALL", btn = null) {
-  if (btn) { btn.parentElement.querySelectorAll(".pill").forEach(p => p.classList.remove("active")); btn.classList.add("active"); }
+  try { localStorage.setItem("om_v8_practice_grade", grade); } catch (_) {}
+  const pillsWrap = document.getElementById("practice-grade-pills");
+  if (pillsWrap) {
+    pillsWrap.querySelectorAll(".pill").forEach(p => p.classList.toggle("active", p.dataset.g === grade));
+  } else if (btn) {
+    btn.parentElement.querySelectorAll(".pill").forEach(p => p.classList.remove("active"));
+    btn.classList.add("active");
+  }
   const list = state.sets.filter(s => s.mode === "practice" && (grade === "ALL" || s.grade === grade));
   document.getElementById("practice-catalog-list").innerHTML = list.map(setCardHTML).join("") || `<div class="panel glass muted">Chưa có bộ luyện đề nào.</div>`;
 }
 
 function renderExamCatalog(grade = "ALL", btn = null) {
-  if (btn) { btn.parentElement.querySelectorAll(".pill").forEach(p => p.classList.remove("active")); btn.classList.add("active"); }
+  try { localStorage.setItem("om_v8_exam_grade", grade); } catch (_) {}
+  const pillsWrap = document.getElementById("exam-grade-pills");
+  if (pillsWrap) {
+    pillsWrap.querySelectorAll(".pill").forEach(p => p.classList.toggle("active", p.dataset.g === grade));
+  } else if (btn) {
+    btn.parentElement.querySelectorAll(".pill").forEach(p => p.classList.remove("active"));
+    btn.classList.add("active");
+  }
   const list = state.sets.filter(s => s.mode === "exam" && (grade === "ALL" || s.grade === grade));
   document.getElementById("exam-catalog-list").innerHTML = list.map(setCardHTML).join("") || `<div class="panel glass muted">Chưa có kỳ thi nào.</div>`;
 }
@@ -3947,6 +4010,21 @@ const PEN_ICON_CLASS = {
   marker: "fa-solid fa-marker"
 };
 
+function drawSmoothQuadratic(ctx, pts, idx) {
+  const p = pts[idx];
+  const prev = pts[idx - 1];
+  ctx.beginPath();
+  if (idx >= 2) {
+    const p0 = pts[idx - 2];
+    ctx.moveTo((p0.x + prev.x) / 2, (p0.y + prev.y) / 2);
+    ctx.quadraticCurveTo(prev.x, prev.y, (prev.x + p.x) / 2, (prev.y + p.y) / 2);
+  } else {
+    ctx.moveTo(prev.x, prev.y);
+    ctx.lineTo((prev.x + p.x) / 2, (prev.y + p.y) / 2);
+  }
+  ctx.stroke();
+}
+
 function drawSinglePathSegment(ctx, penType, pts, idx, color, size) {
   if (!pts || idx < 0 || idx >= pts.length) return;
   const p = pts[idx];
@@ -3954,7 +4032,7 @@ function drawSinglePathSegment(ctx, penType, pts, idx, color, size) {
     ctx.save();
     ctx.fillStyle = color;
     ctx.globalAlpha = penType === "highlighter" ? 0.28 : 1;
-    const r = penType === "highlighter" ? size * 2.6 : penType === "marker" ? size * 1.05 : size * 0.52;
+    const r = penType === "highlighter" ? size * 2.5 : penType === "marker" ? size * 1.0 : size * 0.5;
     ctx.beginPath();
     ctx.arc(p.x, p.y, r, 0, Math.PI * 2);
     ctx.fill();
@@ -3965,65 +4043,40 @@ function drawSinglePathSegment(ctx, penType, pts, idx, color, size) {
   const prev = pts[idx - 1];
   ctx.save();
   ctx.strokeStyle = color;
-  ctx.lineCap = penType === "marker" ? "square" : "round";
+  ctx.lineCap = "round";
   ctx.lineJoin = "round";
 
   if (penType === "calligraphy") {
     if (idx >= 2) {
-      const p0 = pts[idx - 2], p1 = prev, p2 = p;
-      const dist = Math.hypot(p2.x - p0.x, p2.y - p0.y);
-      const dt = Math.max(1, (p2.t || 0) - (p0.t || 0));
-      const factor = Math.max(0.55, Math.min(1.42, 1.28 - (dist / dt) * 0.22));
+      const p0 = pts[idx - 2];
+      const dist = Math.hypot(p.x - p0.x, p.y - p0.y);
+      const dt = Math.max(1, (p.t || 0) - (p0.t || 0));
+      const factor = Math.max(0.62, Math.min(1.36, 1.24 - (dist / dt) * 0.18));
       ctx.lineWidth = size * factor;
-      ctx.beginPath();
-      ctx.moveTo((p0.x + p1.x) / 2, (p0.y + p1.y) / 2);
-      ctx.quadraticCurveTo(p1.x, p1.y, (p1.x + p2.x) / 2, (p1.y + p2.y) / 2);
-      ctx.stroke();
     } else {
       ctx.lineWidth = size;
-      ctx.beginPath();
-      ctx.moveTo(prev.x, prev.y);
-      ctx.lineTo(p.x, p.y);
-      ctx.stroke();
     }
+    drawSmoothQuadratic(ctx, pts, idx);
   } else if (penType === "brush") {
     ctx.lineWidth = size * 1.45;
-    ctx.beginPath();
-    ctx.moveTo(prev.x, prev.y);
-    ctx.lineTo(p.x, p.y);
-    ctx.stroke();
+    drawSmoothQuadratic(ctx, pts, idx);
     ctx.globalAlpha = 0.24;
-    ctx.lineWidth = size * 2.2;
-    ctx.beginPath();
-    ctx.moveTo(prev.x, prev.y);
-    ctx.lineTo(p.x, p.y);
-    ctx.stroke();
+    ctx.lineWidth = size * 2.15;
+    drawSmoothQuadratic(ctx, pts, idx);
   } else if (penType === "fountain") {
     const slopeUp = (p.y - prev.y) < 0;
-    ctx.lineWidth = slopeUp ? size * 0.65 : size * 1.25;
-    ctx.beginPath();
-    ctx.moveTo(prev.x, prev.y);
-    ctx.lineTo(p.x, p.y);
-    ctx.stroke();
+    ctx.lineWidth = slopeUp ? size * 0.68 : size * 1.22;
+    drawSmoothQuadratic(ctx, pts, idx);
   } else if (penType === "marker") {
-    ctx.lineWidth = size * 2.1;
-    ctx.beginPath();
-    ctx.moveTo(prev.x, prev.y);
-    ctx.lineTo(p.x, p.y);
-    ctx.stroke();
+    ctx.lineWidth = size * 2.0;
+    drawSmoothQuadratic(ctx, pts, idx);
   } else if (penType === "highlighter") {
     ctx.globalAlpha = 0.28;
-    ctx.lineWidth = size * 5.2;
-    ctx.beginPath();
-    ctx.moveTo(prev.x, prev.y);
-    ctx.lineTo(p.x, p.y);
-    ctx.stroke();
+    ctx.lineWidth = size * 5.0;
+    drawSmoothQuadratic(ctx, pts, idx);
   } else {
     ctx.lineWidth = size;
-    ctx.beginPath();
-    ctx.moveTo(prev.x, prev.y);
-    ctx.lineTo(p.x, p.y);
-    ctx.stroke();
+    drawSmoothQuadratic(ctx, pts, idx);
   }
   ctx.restore();
 }
@@ -4068,18 +4121,23 @@ function renderLaserOverlay(curPos = null, eraserCircle = null) {
       ctx.shadowColor = "#ff1e42";
       ctx.shadowBlur = 12;
       ctx.lineWidth = 5.5;
-      ctx.beginPath();
-      ctx.moveTo(strokePts[0].x, strokePts[0].y);
-      for (let i = 1; i < strokePts.length; i++) ctx.lineTo(strokePts[i].x, strokePts[i].y);
-      ctx.stroke();
+      const traceSmoothLaser = () => {
+        ctx.beginPath();
+        ctx.moveTo(strokePts[0].x, strokePts[0].y);
+        for (let i = 1; i < strokePts.length; i++) {
+          const prev = strokePts[i - 1], cur = strokePts[i];
+          ctx.quadraticCurveTo(prev.x, prev.y, (prev.x + cur.x) / 2, (prev.y + cur.y) / 2);
+        }
+        const last = strokePts[strokePts.length - 1];
+        ctx.lineTo(last.x, last.y);
+        ctx.stroke();
+      };
+      traceSmoothLaser();
 
       ctx.shadowBlur = 2;
       ctx.strokeStyle = "#fff1f2";
       ctx.lineWidth = 2;
-      ctx.beginPath();
-      ctx.moveTo(strokePts[0].x, strokePts[0].y);
-      for (let i = 1; i < strokePts.length; i++) ctx.lineTo(strokePts[i].x, strokePts[i].y);
-      ctx.stroke();
+      traceSmoothLaser();
       ctx.restore();
     }
   }
@@ -4279,17 +4337,12 @@ function initTeacherWhiteboardOnce() {
       return;
     }
 
-    if (wbState.tool === "eraser-stroke") {
+    if (wbState.tool === "eraser-stroke" || wbState.tool === "eraser-detail") {
       wbState.drawing = true;
-      eraseWholeStrokeAt(p.x, p.y, 24);
-      renderLaserOverlay(null, { x: p.x, y: p.y, r: 24 });
-      return;
-    }
-
-    if (wbState.tool === "eraser-detail") {
-      wbState.drawing = true;
-      eraseDetailSegmentAt(p.x, p.y, 20);
-      renderLaserOverlay(null, { x: p.x, y: p.y, r: 20 });
+      const erR = Math.max(6, Number(wbState.eraserSize || 22));
+      if (wbState.tool === "eraser-stroke") eraseWholeStrokeAt(p.x, p.y, erR);
+      else eraseDetailSegmentAt(p.x, p.y, erR);
+      renderLaserOverlay(null, { x: p.x, y: p.y, r: erR });
       return;
     }
 
@@ -4314,7 +4367,7 @@ function initTeacherWhiteboardOnce() {
   const onMove = (e) => {
     const p = getPos(e);
     if (wbState.tool === "eraser-stroke" || wbState.tool === "eraser-detail") {
-      const r = wbState.tool === "eraser-stroke" ? 24 : 20;
+      const r = Math.max(6, Number(wbState.eraserSize || 22));
       if (wbState.drawing) {
         if (wbState.tool === "eraser-stroke") eraseWholeStrokeAt(p.x, p.y, r);
         else eraseDetailSegmentAt(p.x, p.y, r);
@@ -4331,9 +4384,9 @@ function initTeacherWhiteboardOnce() {
       const curL = wbState.laserStrokes[wbState.laserStrokes.length - 1];
       if (curL) {
         const lastLP = curL[curL.length - 1];
-        if (lastLP && Math.hypot(p.x - lastLP.x, p.y - lastLP.y) < 0.8) return;
+        if (lastLP && Math.hypot(p.x - lastLP.x, p.y - lastLP.y) < 1.2) return;
         curL.push(p);
-        if (lastLP) drawLaserSegment(wbState.laserCtx, lastLP.x, lastLP.y, p.x, p.y);
+        renderLaserOverlay();
       }
       return;
     }
@@ -4521,6 +4574,7 @@ function wbSaveCurrentPageSnapshot() {
   };
   if (wbState.mode === "teaching") wbState.teachingPages = wbState.pages;
   else wbState.practicePages = wbState.pages;
+  renderWbPagesSidebar();
 }
 
 function wbLoadPage(idx) {
@@ -4554,9 +4608,219 @@ function wbNextPage() {
   wbLoadPage(wbState.pageIdx + 1);
 }
 
+wbState.eraserMode = "eraser-stroke";
+wbState.eraserSize = 22;
+wbState.zoom = 100;
+wbState.sidebarOpen = true;
+wbState.currentLessonId = null;
+
 function wbUpdatePageLabel() {
   const lbl = document.getElementById("wb-page-label");
   if (lbl) lbl.textContent = `(${wbState.pageIdx + 1}/${wbState.pages.length})`;
+  renderWbPagesSidebar();
+}
+
+function renderWbPagesSidebar() {
+  const listEl = document.getElementById("wb-pages-thumbs");
+  if (!listEl || !wbState.ready) return;
+  listEl.innerHTML = wbState.pages.map((pg, idx) => {
+    const isAct = idx === wbState.pageIdx;
+    const preview = pg && pg.dataUrl
+      ? `<img src="${pg.dataUrl}" alt="Trang ${idx + 1}" />`
+      : `<div style="width:100%;height:100%;background:#fff;"></div>`;
+    return `
+      <div class="wb-thumb-item ${isAct ? "active" : ""}" onclick="wbSelectPageFromSidebar(${idx})">
+        <span class="wb-thumb-num">${idx + 1}</span>
+        <div class="wb-thumb-card">${preview}</div>
+      </div>`;
+  }).join("");
+}
+
+function wbSelectPageFromSidebar(idx) {
+  if (idx === wbState.pageIdx) return;
+  wbSaveCurrentPageSnapshot();
+  wbLoadPage(idx);
+}
+
+function toggleWbPagesSidebar(forceState = null) {
+  wbState.sidebarOpen = forceState !== null ? forceState : !wbState.sidebarOpen;
+  const ws = document.getElementById("wb-workspace");
+  const btn = document.getElementById("wb-sidebar-toggle-btn");
+  if (ws) ws.classList.toggle("sidebar-hidden", !wbState.sidebarOpen);
+  if (btn) btn.classList.toggle("active", wbState.sidebarOpen);
+}
+
+function setWbZoom(pct) {
+  const clamped = Math.max(50, Math.min(200, Math.round(pct)));
+  wbState.zoom = clamped;
+  const lbl = document.getElementById("wb-zoom-label");
+  if (lbl) lbl.textContent = `${clamped}%`;
+  const stack = document.getElementById("wb-canvas-stack");
+  if (stack) stack.style.width = `${Math.round(780 * clamped / 100)}px`;
+  // Tự động ẩn thanh bên trái khi phóng to > 115% và hiện lại khi thu nhỏ <= 100%
+  if (clamped > 115 && wbState.sidebarOpen) toggleWbPagesSidebar(false);
+  else if (clamped <= 100 && !wbState.sidebarOpen) toggleWbPagesSidebar(true);
+}
+
+function adjustWbZoom(delta) {
+  setWbZoom((wbState.zoom || 100) + delta);
+}
+
+function onScrbleEraserBtnClick(e) {
+  const btn = document.getElementById("scrble-eraser-main-btn");
+  const isAlreadyEraser = wbState.tool === "eraser-stroke" || wbState.tool === "eraser-detail";
+  setWbTool(wbState.eraserMode || "eraser-stroke", btn);
+  if (isAlreadyEraser) {
+    toggleScrblePopover("scrble-eraser-popover", e);
+  } else {
+    toggleScrblePopover("scrble-eraser-popover", e);
+  }
+}
+
+function setWbEraserMode(mode) {
+  wbState.eraserMode = mode;
+  const btnS = document.getElementById("wb-er-mode-stroke");
+  const btnD = document.getElementById("wb-er-mode-detail");
+  if (btnS) btnS.className = mode === "eraser-stroke" ? "btn btn-xs btn-primary" : "btn btn-xs btn-ghost";
+  if (btnD) btnD.className = mode === "eraser-detail" ? "btn btn-xs btn-primary" : "btn btn-xs btn-ghost";
+  setWbTool(mode, document.getElementById("scrble-eraser-main-btn"));
+}
+
+function updateWbEraserSize(val) {
+  const sz = Math.max(8, Math.min(60, Number(val) || 22));
+  wbState.eraserSize = sz;
+  const lbl = document.getElementById("wb-eraser-size-label");
+  if (lbl) lbl.textContent = `${sz}px`;
+  const prev = document.getElementById("wb-eraser-size-preview");
+  if (prev) {
+    const px = Math.min(40, sz);
+    prev.style.width = `${px}px`;
+    prev.style.height = `${px}px`;
+  }
+}
+
+// ---------------- LƯU & MỞ LẠI BÀI DẠY VIẾT TAY THEO TÀI KHOẢN ----------------
+function serializeStrokesForSave(strokes) {
+  return (strokes || []).map(st => {
+    if (st.kind === "image") {
+      return { kind: "image", src: st.src || st.imgEl?.src || "", x: st.x, y: st.y, w: st.w, h: st.h };
+    }
+    return st;
+  });
+}
+
+function hydrateStrokesFromSave(strokes) {
+  return (strokes || []).map(st => {
+    if (st.kind === "image" && st.src) {
+      const img = new Image();
+      img.onload = () => redrawMainFromStrokes();
+      img.src = st.src;
+      return { ...st, imgEl: img };
+    }
+    return st;
+  });
+}
+
+function renderSavedLessonsDropdown() {
+  const sel = document.getElementById("tb-saved-lessons-select");
+  if (!sel || !state.user) return;
+  const myLessons = Object.values(state.savedLessons || {})
+    .filter(l => l.ownerUid === state.user.uid || state.user.role === "admin")
+    .sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
+  sel.innerHTML = `<option value="">— Mở bài dạy đã lưu (${myLessons.length}) —</option>` +
+    myLessons.map(l => `<option value="${l.id}" ${wbState.currentLessonId === l.id ? "selected" : ""}>${escapeHtml(l.title)} (${(l.pages || []).length} tr)</option>`).join("");
+  const delBtn = document.getElementById("tb-delete-lesson-btn");
+  if (delBtn) delBtn.style.display = wbState.currentLessonId ? "inline-flex" : "none";
+}
+
+async function saveCurrentTeachingLesson() {
+  if (!state.user || !wbState.ready) return;
+  wbSaveCurrentPageSnapshot();
+  const titleInput = document.getElementById("tb-lesson-title");
+  const title = (titleInput?.value || "").trim() || `Bài dạy ${new Date().toLocaleDateString("vi-VN")}`;
+  if (titleInput) titleInput.value = title;
+
+  const id = wbState.currentLessonId || ("les-" + state.user.uid + "-" + Date.now());
+  wbState.currentLessonId = id;
+
+  const pagesPayload = wbState.pages.map((pg, idx) => ({
+    qLabel: pg.qLabel || `Trang ${idx + 1}`,
+    strokes: serializeStrokesForSave(pg.strokes || []),
+    dataUrl: pg.dataUrl || ""
+  }));
+
+  const lesson = {
+    id,
+    title,
+    ownerUid: state.user.uid,
+    ownerName: state.user.name,
+    bgMode: wbState.bgMode,
+    pages: pagesPayload,
+    updatedAt: Date.now()
+  };
+
+  state.savedLessons[id] = lesson;
+  saveAndBroadcast("save_lesson");
+  if (isFirebaseLive && fbDb) {
+    try {
+      await fbDb.collection("savedLessons").doc(id).set(lesson);
+    } catch (err) {
+      console.warn("Firestore save lesson:", err);
+    }
+  }
+  renderSavedLessonsDropdown();
+  showToast(`Đã lưu bài dạy "${title}" (${pagesPayload.length} trang)!`, "success");
+}
+
+function loadSavedTeachingLesson(lessonId) {
+  if (!lessonId) {
+    wbState.currentLessonId = null;
+    renderSavedLessonsDropdown();
+    return;
+  }
+  const lesson = state.savedLessons[lessonId];
+  if (!lesson) return;
+  wbState.currentLessonId = lesson.id;
+  const titleInput = document.getElementById("tb-lesson-title");
+  if (titleInput) titleInput.value = lesson.title || "";
+  if (lesson.bgMode) {
+    const bgSel = document.getElementById("wb-bg-select");
+    if (bgSel) bgSel.value = lesson.bgMode;
+    setWbBgMode(lesson.bgMode);
+  }
+  wbState.teachingPages = (lesson.pages || []).map((pg, idx) => ({
+    qLabel: pg.qLabel || `Trang ${idx + 1}`,
+    strokes: hydrateStrokesFromSave(pg.strokes || []),
+    dataUrl: pg.dataUrl || ""
+  }));
+  if (!wbState.teachingPages.length) wbState.teachingPages = [{ strokes: [], dataUrl: "", qLabel: "Trang 1" }];
+  wbState.pages = wbState.teachingPages;
+  wbLoadPage(0);
+  renderSavedLessonsDropdown();
+  showToast(`Đã mở bài dạy "${lesson.title}" — Bạn có thể viết tiếp ngay!`, "info");
+}
+
+function newTeachingLesson() {
+  wbState.currentLessonId = null;
+  const titleInput = document.getElementById("tb-lesson-title");
+  if (titleInput) titleInput.value = "";
+  wbState.teachingPages = [{ strokes: [], dataUrl: "", qLabel: "Trang 1" }];
+  wbState.pages = wbState.teachingPages;
+  wbLoadPage(0);
+  renderSavedLessonsDropdown();
+  showToast("Đã tạo bài dạy mới!", "info");
+}
+
+async function deleteCurrentTeachingLesson() {
+  if (!wbState.currentLessonId) return;
+  const les = state.savedLessons[wbState.currentLessonId];
+  if (!confirm(`Xóa bài dạy "${les?.title || ""}"?`)) return;
+  const id = wbState.currentLessonId;
+  delete state.savedLessons[id];
+  saveAndBroadcast("delete_lesson");
+  if (isFirebaseLive && fbDb) await fbDb.collection("savedLessons").doc(id).delete().catch(() => {});
+  newTeachingLesson();
+  showToast("Đã xóa bài dạy.", "info");
 }
 
 function wbUndo() {
@@ -4688,7 +4952,7 @@ async function generateHandwrittenPDF(titleText, pagesList, fileName) {
     return showToast("Chưa có trang viết tay nào có nội dung để xuất PDF!", "warn");
   }
   const { jsPDF } = window.jspdf;
-  const pdf = new jsPDF({ orientation: "landscape", unit: "mm", format: "a4" });
+  const pdf = new jsPDF({ orientation: "portrait", unit: "mm", format: "a4" });
   const pageW = pdf.internal.pageSize.getWidth();
   const pageH = pdf.internal.pageSize.getHeight();
 
@@ -4705,7 +4969,7 @@ async function generateHandwrittenPDF(titleText, pagesList, fileName) {
     pdf.text(`Trang ${idx + 1}/${validPages.length}`, pageW - 28, 8.5);
 
     const marginX = 6, topY = 16, availW = pageW - marginX * 2, availH = pageH - topY - 6;
-    const ratio = 1240 / 877;
+    const ratio = 1000 / 1414;
     let drawW = availW, drawH = drawW / ratio;
     if (drawH > availH) { drawH = availH; drawW = drawH * ratio; }
     const xPos = (pageW - drawW) / 2;
