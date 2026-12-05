@@ -23,7 +23,7 @@
   <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-auth-compat.js"></script>
   <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore-compat.js"></script>
 
-  <link rel="stylesheet" href="styles.css?v=18" />
+  <link rel="stylesheet" href="styles.css?v=20" />
 </head>
 <body>
   <div id="custom-bg-layer"></div>
@@ -740,6 +740,12 @@
         <button class="btn btn-warning btn-xs" id="prac-board-toggle-btn" style="display:none;" onclick="toggleTeacherBoardPanel()">
           <i class="fa-solid fa-chalkboard"></i> Bảng chữa đề
         </button>
+        <button class="btn btn-success btn-xs" id="prac-sync-hw-btn" style="display:none;" onclick="publishHandwrittenSolution()" title="Đồng bộ tất cả bài chữa viết tay các câu lên Cloud">
+          <i class="fa-solid fa-cloud-arrow-up"></i> Đồng bộ bài chữa
+        </button>
+        <button class="btn btn-primary btn-xs" id="prac-pdf-hw-btn" style="display:none;" onclick="exportPracticeCombinedPDF()" title="Ghép tất cả bảng viết tay A4 thành 1 file PDF duy nhất">
+          <i class="fa-solid fa-file-pdf"></i> Tải PDF bài chữa
+        </button>
         <button class="btn btn-success btn-sm" id="prac-submit-btn" onclick="submitPracticeSession(false)">
           <i class="fa-solid fa-paper-plane"></i> Nộp & Chấm
         </button>
@@ -1194,6 +1200,6 @@
   </footer>
 
   <div id="toast-container" class="toast-container"></div>
-  <script src="app.js?v=18"></script>
+  <script src="app.js?v=20"></script>
 </body>
 </html>
