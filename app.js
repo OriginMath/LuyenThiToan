@@ -406,6 +406,7 @@ function initFirebase() {
       refreshAllViews();
       if (state.pracSession.active && state.pracSession.set) {
         renderHandwrittenSolutionView(state.pracSession.set.id);
+        updatePracticeActionButtons();
       }
       if (state.reviewSession.active && state.reviewSession.sub && state.reviewSession.sub.mode === "practice") {
         renderReviewQuestion();
@@ -1765,6 +1766,7 @@ function startPractice(setId, customQuestions = null, isRetryWrong = false) {
 
   const isStaff = state.user && (state.user.role === "teacher" || state.user.role === "admin");
   document.getElementById("prac-board-toggle-btn").style.display = isStaff ? "inline-flex" : "none";
+  updatePracticeActionButtons();
   if (isStaff) {
     mountWhiteboardForMode("practice", true);
     const wbWrap = document.getElementById("teacher-board-wrap");
@@ -2051,7 +2053,7 @@ function submitPracticeSession(force = false) {
       <div class="muted">Đúng tuyệt đối ${okCnt}/${ps.questions.length} câu • Sai/Chưa hoàn chỉnh: ${wrongQs.length} câu</div>
     </div>
     <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
-      ${(state.handwrittenSolutions[ps.set.id] && normalizeHwPages(state.handwrittenSolutions[ps.set.id].pages).length) ? `<button type="button" class="btn btn-primary btn-sm ripple" onclick="exportHandwrittenSolutionPDF('${ps.set.id}')"><i class="fa-solid fa-file-pdf"></i> Tải PDF bài chữa</button>` : ""}
+
       ${wrongQs.length ? `<button type="button" class="btn btn-warning btn-sm ripple" onclick="startRetryWrongFromPractice()"><i class="fa-solid fa-wrench"></i> Sửa lỗi ${wrongQs.length} câu sai</button>` : `<span class="chip chip-success">Làm đúng hết!</span>`}
     </div>
   `;
@@ -2084,6 +2086,39 @@ function submitPracticeSession(force = false) {
   // Cập nhật chấm điểm & hiển thị đúng/sai ngay lập tức trên màn hình hiện tại
   renderPracticeView(false);
   renderHandwrittenSolutionView(ps.set.id);
+  updatePracticeActionButtons();
+}
+
+function updatePracticeActionButtons() {
+  const ps = state.pracSession;
+  const isStaff = state.user && (state.user.role === "teacher" || state.user.role === "admin");
+  const syncBtn = document.getElementById("prac-sync-hw-btn");
+  const pdfBtn = document.getElementById("prac-pdf-hw-btn");
+  if (syncBtn) syncBtn.style.display = (ps.active && isStaff) ? "inline-flex" : "none";
+  if (pdfBtn) {
+    if (!ps.active || !ps.set) {
+      pdfBtn.style.display = "none";
+    } else if (isStaff) {
+      pdfBtn.style.display = "inline-flex";
+    } else {
+      const hasHw = !!(state.handwrittenSolutions[ps.set.id] && normalizeHwPages(state.handwrittenSolutions[ps.set.id].pages).length);
+      pdfBtn.style.display = (hasHw && canViewPracticeSolution(ps.set.id)) ? "inline-flex" : "none";
+    }
+  }
+}
+
+async function exportPracticeCombinedPDF() {
+  const ps = state.pracSession;
+  if (!ps.active || !ps.set) return;
+  const isStaff = state.user && (state.user.role === "teacher" || state.user.role === "admin");
+  if (isStaff && wbState.ready && wbState.mode === "practice") {
+    const composed = await collectAllPracticeNonEmptyPages();
+    if (composed.length) {
+      await generateHandwrittenPDF(ps.set.title || "Chua de Origin Math", composed, `OriginMath_${ps.set.code || "ChuaDe"}_BaiChuaA4.pdf`);
+      return;
+    }
+  }
+  await exportHandwrittenSolutionPDF(ps.set.id);
 }
 
 function startRetryWrongFromPractice() {
@@ -2097,10 +2132,22 @@ function startRetryWrongFromPractice() {
 function switchPracticeIndex(newIdx) {
   const ps = state.pracSession;
   if (newIdx < 0 || newIdx >= ps.questions.length || newIdx === ps.idx) return;
-  ps.idx = newIdx;
-  if (wbState.ready) {
+  const curQ = ps.questions[ps.idx];
+  if (wbState.ready && wbState.mode === "practice" && curQ) {
     wbSaveCurrentPageSnapshot();
+    ps.boardSnapshots[curQ.id] = wbState.pages;
+  }
+  ps.idx = newIdx;
+  if (wbState.ready && wbState.mode === "practice") {
     clearLaserLayer();
+    const nextQ = ps.questions[ps.idx];
+    if (nextQ && ps.boardSnapshots[nextQ.id] && ps.boardSnapshots[nextQ.id].length) {
+      wbState.pages = ps.boardSnapshots[nextQ.id];
+      wbLoadPage(0);
+    } else {
+      wbState.pages = [{ strokes: [], dataUrl: "", qId: nextQ ? nextQ.id : "", qLabel: getCurrentPracticeQLabel() }];
+      wbLoadPage(0);
+    }
   }
   renderPracticeView(true);
 }
@@ -2624,10 +2671,9 @@ function openStudentPracticeDetailModal(setId, qIdx = null) {
   }
   const setObj = state.sets.find(s => s.id === setId) || state.pracSession.set;
   const hw = state.handwrittenSolutions[setId];
-  const normPages = hw ? normalizeHwPages(hw.pages) : [];
+  const allPages = hw ? normalizeHwPages(hw.pages) : [];
 
-  // Determine the current question object if qIdx provided
-  let curQ = null, qInfo = null;
+  let curQ = null, qInfo = null, qTitle = "Bài chữa chi tiết";
   if (qIdx !== null && qIdx !== undefined) {
     const qList = (state.reviewSession.active && state.reviewSession.sub && state.reviewSession.sub.examId === setId)
       ? (state.reviewSession.sub.details || []).map(x => x.q)
@@ -2635,53 +2681,51 @@ function openStudentPracticeDetailModal(setId, qIdx = null) {
         ? state.pracSession.questions
         : (setObj ? setObj.questions : []);
     curQ = qList[qIdx] || null;
-    if (curQ) qInfo = getQuestionLocalInfo(qList, qIdx);
+    if (curQ) {
+      qInfo = getQuestionLocalInfo(qList, qIdx);
+      qTitle = curQ.part === 4
+        ? `Câu tự luận ${qInfo.localNum} (${qInfo.meta.short})`
+        : `Câu ${qInfo.localNum} (${qInfo.meta.short})`;
+    }
   }
 
-  let ansHtml = "";
-  if (curQ) {
-    let ansVal = "";
-    if (curQ.part === 1) ansVal = `Phương án <strong>${"ABCD"[curQ.answer] || "A"}</strong>`;
-    else if (curQ.part === 2) ansVal = (curQ.statements || []).map(st => `<strong>${st.label})</strong> ${st.answer ? "Đúng" : "Sai"}`).join(" &nbsp;•&nbsp; ");
-    else if (curQ.part === 4) ansVal = "Câu tự luận (xem bài chữa bảng A4 bên dưới)";
-    else ansVal = `<strong>${escapeHtml(curQ.answer || "—")}</strong>`;
-
-    const qTitle = curQ.part === 4
-      ? `Câu tự luận ${qInfo.localNum} (${qInfo.meta.short})`
-      : `Câu ${qInfo.localNum} (${qInfo.meta.short})`;
-
-    ansHtml = `
-      <div style="padding:11px 14px;border-radius:10px;background:var(--primary-soft);border-left:4px solid var(--primary);margin-bottom:14px;font-size:13.5px;">
-        <div><strong>Đáp án chuẩn — ${qTitle}:</strong></div>
-        <div style="margin-top:4px;font-size:14px;color:var(--text);">${ansVal}</div>
-      </div>`;
+  // Lọc đúng bài chữa viết tay của câu hiện tại (hỗ trợ cả dữ liệu cũ chưa có qId)
+  let targetPages = allPages;
+  if (curQ && allPages.length) {
+    const hasTagged = allPages.some(pg => !!pg.qId);
+    if (hasTagged) {
+      targetPages = allPages.filter(pg => pg.qId === curQ.id);
+    } else {
+      const byLabel = allPages.filter(pg => (pg.label || "").startsWith(qTitle));
+      if (byLabel.length) targetPages = byLabel;
+    }
   }
 
   let hwHtml = "";
-  if (normPages.length) {
+  if (targetPages.length) {
     hwHtml = `
       <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:6px;margin-bottom:10px;">
-        <strong><i class="fa-solid fa-pen-nib"></i> Bài chữa chi tiết của ${escapeHtml(hw.teacherName || "Giáo viên")} (${normPages.length} trang)</strong>
+        <strong><i class="fa-solid fa-pen-nib"></i> Bài chữa chi tiết của ${escapeHtml(hw.teacherName || "Giáo viên")} (${targetPages.length} trang)</strong>
         <span class="muted">${new Date(hw.updatedAt).toLocaleString("vi-VN")}</span>
       </div>
       <div class="handwritten-gallery">
-        ${normPages.map((pg, idx) => `
+        ${targetPages.map((pg, idx) => `
           <div class="handwritten-page">
             <div style="padding:6px 12px;background:var(--bg-base);border-bottom:1px solid var(--border);font-size:12px;font-weight:700;color:var(--primary);">
-              ${escapeHtml(pg.label || ("Trang " + (idx + 1)))}
+              ${escapeHtml(pg.label || qTitle)}
             </div>
-            <img src="${pg.src}" alt="Trang A4 ${idx + 1}" onclick="openImageZoomModal(this.src)" />
+            <img src="${pg.src}" alt="${escapeHtml(pg.label || ("Trang " + (idx + 1)))}" onclick="openImageZoomModal(this.src)" />
           </div>`).join("")}
       </div>`;
   } else {
-    hwHtml = `<div class="muted" style="padding:14px;text-align:center;border:1px dashed var(--border);border-radius:10px;">
-      <i class="fa-regular fa-clock"></i> Giáo viên / Quản trị viên chưa đăng bài chữa viết tay cho đề này.
+    hwHtml = `<div class="muted" style="padding:18px;text-align:center;border:1px dashed var(--border);border-radius:10px;">
+      <i class="fa-regular fa-clock"></i> Giáo viên / Quản trị viên chưa đăng bài chữa viết tay cho <strong>${escapeHtml(qTitle)}</strong>.
     </div>`;
   }
 
-  document.getElementById("result-modal-title").innerHTML = `<i class="fa-solid fa-book-open"></i> Đáp án & Bài chữa chi tiết`;
+  document.getElementById("result-modal-title").innerHTML = `<i class="fa-solid fa-book-open"></i> Bài chữa chi tiết — ${escapeHtml(qTitle)}`;
   const body = document.getElementById("result-modal-body");
-  body.innerHTML = ansHtml + hwHtml;
+  body.innerHTML = hwHtml;
   document.getElementById("result-modal").style.display = "grid";
   renderMath(body);
 }
@@ -4646,7 +4690,9 @@ function mountWhiteboardForMode(mode = "practice", resetPractice = false) {
   slot.appendChild(wrap);
   wbState.mode = mode;
   const pubBtn = document.getElementById("wb-publish-hw-btn");
-  if (pubBtn) pubBtn.style.display = mode === "practice" ? "inline-flex" : "none";
+  if (pubBtn) pubBtn.style.display = "none";
+  const expBtn = document.getElementById("wb-export-pdf-btn");
+  if (expBtn) expBtn.style.display = mode === "teaching" ? "inline-flex" : "none";
 
   initTeacherWhiteboardOnce();
 
@@ -4684,16 +4730,22 @@ function wbInitPagesForCurrentSet() {
 function wbSaveCurrentPageSnapshot() {
   if (!wbState.ready) return;
   const existing = wbState.pages[wbState.pageIdx] || {};
+  const curQ = (wbState.mode === "practice" && state.pracSession.active) ? state.pracSession.questions[state.pracSession.idx] : null;
   const autoLabel = wbState.mode === "practice"
-    ? (existing.qLabel || getCurrentPracticeQLabel() || `Trang ${wbState.pageIdx + 1}`)
+    ? (getCurrentPracticeQLabel() || existing.qLabel || `Trang ${wbState.pageIdx + 1}`)
     : `Trang ${wbState.pageIdx + 1}`;
   wbState.pages[wbState.pageIdx] = {
     strokes: [...wbState.strokes],
     dataUrl: wbState.mainCanvas.toDataURL(),
+    qId: curQ ? curQ.id : (existing.qId || ""),
     qLabel: wbState.strokes.length ? autoLabel : (existing.qLabel || "")
   };
-  if (wbState.mode === "teaching") wbState.teachingPages = wbState.pages;
-  else wbState.practicePages = wbState.pages;
+  if (wbState.mode === "teaching") {
+    wbState.teachingPages = wbState.pages;
+  } else {
+    wbState.practicePages = wbState.pages;
+    if (curQ) state.pracSession.boardSnapshots[curQ.id] = wbState.pages;
+  }
   renderWbPagesSidebar();
 }
 
@@ -5058,8 +5110,8 @@ function composePageForPublish(strokeDataUrl) {
 
 function normalizeHwPages(pages) {
   return (pages || []).map((item, idx) => {
-    if (typeof item === "string") return { src: item, label: `Trang ${idx + 1}` };
-    return { src: item.src || "", label: item.label || `Trang ${idx + 1}` };
+    if (typeof item === "string") return { src: item, qId: "", label: `Trang ${idx + 1}` };
+    return { src: item.src || "", qId: item.qId || "", label: item.label || `Trang ${idx + 1}` };
   }).filter(p => p.src);
 }
 
@@ -5100,20 +5152,58 @@ async function generateHandwrittenPDF(titleText, pagesList, fileName) {
   showToast(`Đã xuất file PDF gồm ${validPages.length} trang viết tay!`, "success");
 }
 
+async function collectAllPracticeNonEmptyPages() {
+  const ps = state.pracSession;
+  if (!ps.active || !ps.set) return [];
+  const curQ = ps.questions[ps.idx];
+  if (curQ) {
+    wbSaveCurrentPageSnapshot();
+    ps.boardSnapshots[curQ.id] = wbState.pages;
+  }
+  const composed = [];
+  const existingHw = state.handwrittenSolutions[ps.set.id];
+  const prevPages = existingHw ? normalizeHwPages(existingHw.pages) : [];
+
+  for (let i = 0; i < ps.questions.length; i++) {
+    const q = ps.questions[i];
+    const info = getQuestionLocalInfo(ps.questions, i);
+    const qLbl = q.part === 4
+      ? `Câu tự luận ${info.localNum} (${info.meta.short})`
+      : `Câu ${info.localNum} (${info.meta.short})`;
+    const qPages = ps.boardSnapshots[q.id];
+    const nonEmpty = (qPages || []).filter(p => p && p.strokes && p.strokes.length > 0);
+    if (nonEmpty.length) {
+      for (let k = 0; k < nonEmpty.length; k++) {
+        const src = await composePageForPublish(nonEmpty[k].dataUrl || "");
+        const suffix = nonEmpty.length > 1 ? ` - Trang ${k + 1}` : "";
+        composed.push({ qId: q.id, src, label: qLbl + suffix });
+      }
+    } else {
+      // Giữ lại các trang đã đăng trước đó của những câu khác nếu giáo viên chưa vẽ lại
+      const oldForQ = prevPages.filter(pg => pg.qId === q.id);
+      oldForQ.forEach(pg => composed.push(pg));
+    }
+  }
+  return composed;
+}
+
 async function exportCurrentWhiteboardPDF() {
   if (!wbState.ready) return;
   wbSaveCurrentPageSnapshot();
-  const nonEmpty = wbState.pages.filter(p => p && p.strokes && p.strokes.length > 0);
-  if (!nonEmpty.length) {
+  const isTeaching = wbState.mode === "teaching";
+  let composed = [];
+  if (isTeaching) {
+    const nonEmpty = wbState.pages.filter(p => p && p.strokes && p.strokes.length > 0);
+    for (let i = 0; i < nonEmpty.length; i++) {
+      const src = await composePageForPublish(nonEmpty[i].dataUrl || "");
+      composed.push({ src, label: nonEmpty[i].qLabel || `Trang ${i + 1}` });
+    }
+  } else {
+    composed = await collectAllPracticeNonEmptyPages();
+  }
+  if (!composed.length) {
     return showToast("Bảng đang trống, chưa có nét viết nào để xuất PDF!", "warn");
   }
-  const composed = [];
-  for (let i = 0; i < nonEmpty.length; i++) {
-    const pObj = nonEmpty[i];
-    const src = await composePageForPublish(pObj.dataUrl || "");
-    composed.push({ src, label: pObj.qLabel || `Trang ${i + 1}` });
-  }
-  const isTeaching = wbState.mode === "teaching";
   const title = isTeaching
     ? (document.getElementById("tb-lesson-title")?.value.trim() || "Bai giang Origin Math")
     : (state.pracSession.set?.title || "Chua de Origin Math");
@@ -5138,16 +5228,9 @@ async function exportHandwrittenSolutionPDF(setId) {
 async function publishHandwrittenSolution() {
   const ps = state.pracSession;
   if (!ps.set || !wbState.ready) return;
-  wbSaveCurrentPageSnapshot();
-  const nonEmpty = wbState.pages.filter(p => p && p.strokes && p.strokes.length > 0);
-  if (!nonEmpty.length) {
+  const composedPages = await collectAllPracticeNonEmptyPages();
+  if (!composedPages.length) {
     return showToast("Bạn chưa viết gì lên bảng A4 để đăng bài chữa!", "warn");
-  }
-  const composedPages = [];
-  for (let i = 0; i < nonEmpty.length; i++) {
-    const pObj = nonEmpty[i];
-    const src = await composePageForPublish(pObj.dataUrl || "");
-    composedPages.push({ src, label: pObj.qLabel || `Trang ${i + 1}` });
   }
   const payload = {
     setId: ps.set.id,
@@ -5160,7 +5243,7 @@ async function publishHandwrittenSolution() {
   if (isFirebaseLive && fbDb) {
     try {
       await fbDb.collection("handwrittenSolutions").doc(ps.set.id).set(payload);
-      showToast(`Đã đăng & đồng bộ ${composedPages.length} trang bài chữa A4 lên Cloud!`, "success");
+      showToast(`Đã đồng bộ tức thì ${composedPages.length} trang bài chữa A4 lên Cloud!`, "success");
     } catch (err) {
       console.error("Firestore hw_solution error:", err);
       showToast("Đã lưu cục bộ, nhưng lỗi đồng bộ Cloud: " + err.message, "warn");
@@ -5176,62 +5259,9 @@ async function publishHandwrittenSolution() {
 function renderHandwrittenSolutionView(setId) {
   const box = document.getElementById("prac-handwritten-view");
   if (!box) return;
-  const isStaff = state.user && (state.user.role === "admin" || state.user.role === "teacher");
-  // Học sinh KHÔNG hiển thị khung bảng đáp án chuẩn / danh sách trang A4 ở cuối trang
-  if (!isStaff) {
-    box.style.display = "none";
-    box.innerHTML = "";
-    return;
-  }
-  const hw = state.handwrittenSolutions[setId];
-  const setObj = state.sets.find(s => s.id === setId) || state.pracSession.set;
-  const normPages = hw ? normalizeHwPages(hw.pages) : [];
-
-  if (!hw || !normPages.length) {
-    box.style.display = "none";
-    return;
-  }
-
-  const qs = state.pracSession.questions || (setObj ? setObj.questions : []) || [];
-  const answerSummaryHtml = qs.length ? `
-    <div style="margin:10px 0 14px;padding:10px 12px;border-radius:10px;background:var(--bg-base);border:1px solid var(--border);font-size:13px;">
-      <strong>Bảng đáp án chuẩn của đề:</strong>
-      <div style="display:flex;flex-wrap:wrap;gap:8px;margin-top:6px;">
-        ${qs.map((q, i) => {
-          const qInfo = getQuestionLocalInfo(qs, i);
-          let ansText = "";
-          if (q.part === 1) ansText = "ABCD"[q.answer] || "A";
-          else if (q.part === 2) ansText = (q.statements || []).map(st => `${st.label}:${st.answer ? "Đ" : "S"}`).join(" ");
-          else if (q.part === 4) ansText = "Tự luận";
-          else ansText = q.answer || "—";
-          const lbl = q.part === 4 ? `TL ${qInfo.localNum}` : `${qInfo.meta.short.split("•")[0].trim()} - C${qInfo.localNum}`;
-          return `<span class="chip chip-primary">${lbl}: <strong>${escapeHtml(ansText)}</strong></span>`;
-        }).join("")}
-      </div>
-    </div>` : "";
-
-  box.style.display = "block";
-  box.innerHTML = `
-    <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;">
-      <strong><i class="fa-solid fa-pen-nib"></i> Bài chữa chi tiết bảng A4 — ${escapeHtml(hw.teacherName || "Giáo viên")} (${normPages.length} trang)</strong>
-      <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
-        <button type="button" class="btn btn-primary btn-xs" onclick="exportHandwrittenSolutionPDF('${setId}')">
-          <i class="fa-solid fa-file-pdf"></i> Tải file PDF bài chữa
-        </button>
-        <span class="chip chip-success"><i class="fa-solid fa-rotate"></i> ${new Date(hw.updatedAt).toLocaleString("vi-VN")}</span>
-      </div>
-    </div>
-    ${answerSummaryHtml}
-    <div class="handwritten-gallery">
-      ${normPages.map((pg, idx) => `
-        <div class="handwritten-page">
-          <div style="padding:6px 12px;background:var(--bg-base);border-bottom:1px solid var(--border);font-size:12px;font-weight:700;color:var(--primary);">
-            ${escapeHtml(pg.label || ("Trang " + (idx + 1)))}
-          </div>
-          <img src="${pg.src}" alt="${escapeHtml(pg.label || ("Trang A4 " + (idx + 1)))}" onclick="openImageZoomModal(this.src)" />
-        </div>`).join("")}
-    </div>
-  `;
+  // Bỏ khung "Bảng đáp án chuẩn của đề" thừa; bài chữa từng câu đã xem trực tiếp trong từng câu
+  box.style.display = "none";
+  box.innerHTML = "";
 }
 
 // ---------------- ĐIỀU KHIỂN POPOVER SCRBLE INK ----------------
@@ -5241,8 +5271,26 @@ function toggleScrblePopover(id, e) {
   if (e) e.stopPropagation();
   const target = document.getElementById(id);
   const wasOpen = target && target.classList.contains("open");
-  document.querySelectorAll(".scrble-popover").forEach(p => p.classList.remove("open"));
-  if (target && !wasOpen) target.classList.add("open");
+  document.querySelectorAll(".scrble-popover").forEach(p => {
+    p.classList.remove("open");
+    p.style.left = "";
+    p.style.right = "";
+  });
+  if (target && !wasOpen) {
+    target.classList.add("open");
+    requestAnimationFrame(() => {
+      const rect = target.getBoundingClientRect();
+      if (rect.right > window.innerWidth - 10) {
+        target.style.left = "auto";
+        target.style.right = "0px";
+      }
+      const rect2 = target.getBoundingClientRect();
+      if (rect2.left < 10) {
+        target.style.right = "auto";
+        target.style.left = `${Math.max(0, 10 - target.parentElement.getBoundingClientRect().left)}px`;
+      }
+    });
+  }
 }
 
 document.addEventListener("click", (e) => {
