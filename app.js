@@ -323,6 +323,48 @@ window.addEventListener("storage", (e) => {
   if (e.key && e.key.startsWith("om_v8_") && e.key !== "om_v8_active_view") reloadStateFromStorage();
 });
 
+function mergeHandwrittenSnapshotDocs(docs) {
+  const bySet = {};
+  (docs || []).forEach(d => {
+    const data = typeof d.data === "function" ? d.data() : d;
+    const docId = d.id || data.setId;
+    const setId = data.setId || docId;
+    if (!setId) return;
+    if (!bySet[setId]) {
+      bySet[setId] = { setId, teacherName: data.teacherName || "Giáo viên", updatedAt: 0, chunks: [], legacyPages: [] };
+    }
+    const bucket = bySet[setId];
+    if ((data.updatedAt || 0) >= bucket.updatedAt) {
+      bucket.updatedAt = data.updatedAt || 0;
+      if (data.teacherName) bucket.teacherName = data.teacherName;
+    }
+    if (data.isChunk) {
+      bucket.chunks.push({ orderIdx: Number(data.orderIdx ?? 9999), pages: normalizeHwPages(data.pages || []) });
+    } else if (Array.isArray(data.pages)) {
+      bucket.legacyPages = normalizeHwPages(data.pages);
+    }
+  });
+
+  const out = {};
+  Object.values(bySet).forEach(b => {
+    b.chunks.sort((a, c) => a.orderIdx - c.orderIdx);
+    const chunkPages = b.chunks.flatMap(ch => ch.pages);
+    const chunkQIds = new Set(chunkPages.map(p => p.qId).filter(Boolean));
+    // Kết hợp trang legacy (nếu có câu chưa được ghi đè bằng chunk mới) + các trang chunk mới
+    const keptLegacy = b.legacyPages.filter(p => !p.qId || !chunkQIds.has(p.qId));
+    const mergedPages = [...keptLegacy, ...chunkPages];
+    if (mergedPages.length) {
+      out[b.setId] = {
+        setId: b.setId,
+        teacherName: b.teacherName,
+        pages: mergedPages,
+        updatedAt: b.updatedAt || Date.now()
+      };
+    }
+  });
+  return out;
+}
+
 function initFirebase() {
   const configured = FIREBASE_CONFIG.apiKey && FIREBASE_CONFIG.apiKey !== "YOUR_API_KEY";
   const statusEl = document.getElementById("sync-status-text");
@@ -399,9 +441,7 @@ function initFirebase() {
     }, (err) => console.warn("Classes sync error:", err));
 
     fbDb.collection("handwrittenSolutions").onSnapshot((snap) => {
-      const nextHw = {};
-      snap.docs.forEach(d => { nextHw[d.id] = d.data(); });
-      state.handwrittenSolutions = nextHw;
+      state.handwrittenSolutions = mergeHandwrittenSnapshotDocs(snap.docs);
       try { localStorage.setItem("om_v8_hw_sols", JSON.stringify(state.handwrittenSolutions)); } catch (_) {}
       refreshAllViews();
       if (state.pracSession.active && state.pracSession.set) {
@@ -493,9 +533,7 @@ async function forceCloudSyncNow(showFeedback = false) {
       try { localStorage.setItem("om_v8_parts", JSON.stringify(state.participants)); } catch (_) {}
     }
     if (hSnap) {
-      const nextHw = {};
-      hSnap.docs.forEach(d => { nextHw[d.id] = d.data(); });
-      state.handwrittenSolutions = nextHw;
+      state.handwrittenSolutions = mergeHandwrittenSnapshotDocs(hSnap.docs);
       try { localStorage.setItem("om_v8_hw_sols", JSON.stringify(state.handwrittenSolutions)); } catch (_) {}
     }
     if (cDoc && cDoc.exists && cDoc.data()?.classesMap) {
@@ -3552,6 +3590,18 @@ async function publishParsedExam() {
   state.parsedEssayHTML = "";
   document.getElementById("word-preview-area").style.display = "none";
   document.getElementById("word-essay-preview-box").style.display = "none";
+  // Tự động reset sạch toàn bộ form tạo đề sau khi xuất bản
+  ["st-title", "st-code", "st-whitelist-input", "word-file-input"].forEach(id => {
+    const el = document.getElementById(id);
+    if (el) el.value = "";
+  });
+  const accSel = document.getElementById("st-access-mode");
+  if (accSel) accSel.value = "grade";
+  const wlBox = document.getElementById("st-whitelist-box");
+  if (wlBox) wlBox.style.display = "none";
+  const clsSel = document.getElementById("st-target-class");
+  if (clsSel) clsSel.value = "ALL";
+  document.querySelectorAll("#st-student-picker input[type='checkbox']").forEach(chk => { chk.checked = false; });
   refreshAllViews();
   try {
     const savedView = localStorage.getItem("om_v8_active_view");
@@ -5095,15 +5145,16 @@ function onWbTextKeydown(e) {
 }
 
 function composePageForPublish(strokeDataUrl) {
+  const targetW = 850, targetH = 1202;
   const c = document.createElement("canvas");
-  c.width = wbState.mainCanvas.width;
-  c.height = wbState.mainCanvas.height;
+  c.width = targetW;
+  c.height = targetH;
   const ctx = c.getContext("2d");
-  drawA4PaperPattern(ctx, c.width, c.height, wbState.bgMode);
+  drawA4PaperPattern(ctx, targetW, targetH, wbState.bgMode);
   return new Promise((resolve) => {
-    if (!strokeDataUrl) return resolve(c.toDataURL("image/jpeg", 0.78));
+    if (!strokeDataUrl) return resolve(c.toDataURL("image/jpeg", 0.72));
     const img = new Image();
-    img.onload = () => { ctx.drawImage(img, 0, 0); resolve(c.toDataURL("image/jpeg", 0.78)); };
+    img.onload = () => { ctx.drawImage(img, 0, 0, targetW, targetH); resolve(c.toDataURL("image/jpeg", 0.72)); };
     img.src = strokeDataUrl;
   });
 }
@@ -5228,32 +5279,86 @@ async function exportHandwrittenSolutionPDF(setId) {
 async function publishHandwrittenSolution() {
   const ps = state.pracSession;
   if (!ps.set || !wbState.ready) return;
-  const composedPages = await collectAllPracticeNonEmptyPages();
-  if (!composedPages.length) {
-    return showToast("Bạn chưa viết gì lên bảng A4 để đăng bài chữa!", "warn");
+  const curQ = ps.questions[ps.idx];
+  if (curQ) {
+    wbSaveCurrentPageSnapshot();
+    ps.boardSnapshots[curQ.id] = wbState.pages;
   }
-  const payload = {
+
+  // Gom các câu có nét viết trong phiên hiện tại để đồng bộ từng câu riêng biệt (tránh vượt giới hạn 1MB/doc của Firestore)
+  const chunksToUpload = [];
+  for (let i = 0; i < ps.questions.length; i++) {
+    const q = ps.questions[i];
+    const qPages = ps.boardSnapshots[q.id];
+    const nonEmpty = (qPages || []).filter(p => p && p.strokes && p.strokes.length > 0);
+    if (!nonEmpty.length) continue;
+
+    const info = getQuestionLocalInfo(ps.questions, i);
+    const qLbl = q.part === 4
+      ? `Câu tự luận ${info.localNum} (${info.meta.short})`
+      : `Câu ${info.localNum} (${info.meta.short})`;
+    const pagesForQ = [];
+    for (let k = 0; k < nonEmpty.length; k++) {
+      const src = await composePageForPublish(nonEmpty[k].dataUrl || "");
+      const suffix = nonEmpty.length > 1 ? ` - Trang ${k + 1}` : "";
+      pagesForQ.push({ qId: q.id, src, label: qLbl + suffix });
+    }
+    chunksToUpload.push({
+      docId: `${ps.set.id}__${q.id}`,
+      payload: {
+        isChunk: true,
+        setId: ps.set.id,
+        qId: q.id,
+        orderIdx: i,
+        teacherName: state.user?.name || "Giáo viên",
+        pages: pagesForQ,
+        updatedAt: Date.now()
+      }
+    });
+  }
+
+  if (!chunksToUpload.length) {
+    return showToast("Bạn chưa viết gì lên bảng A4 để đồng bộ!", "warn");
+  }
+
+  // Cập nhật ngay vào state cục bộ (giữ nguyên các câu đã đồng bộ trước đó + cập nhật câu mới)
+  const existingHw = state.handwrittenSolutions[ps.set.id];
+  const prevPages = existingHw ? normalizeHwPages(existingHw.pages) : [];
+  const updatedQIds = new Set(chunksToUpload.map(c => c.payload.qId));
+  const mergedPages = [
+    ...prevPages.filter(pg => !pg.qId || !updatedQIds.has(pg.qId)),
+    ...chunksToUpload.flatMap(c => c.payload.pages)
+  ];
+  // Sắp xếp lại theo đúng thứ tự câu của đề
+  const qOrderMap = {};
+  ps.questions.forEach((q, idx) => { qOrderMap[q.id] = idx; });
+  mergedPages.sort((a, b) => (qOrderMap[a.qId] ?? 9999) - (qOrderMap[b.qId] ?? 9999));
+
+  state.handwrittenSolutions[ps.set.id] = {
     setId: ps.set.id,
     teacherName: state.user?.name || "Giáo viên",
-    pages: composedPages,
+    pages: mergedPages,
     updatedAt: Date.now()
   };
-  state.handwrittenSolutions[ps.set.id] = payload;
   saveAndBroadcast("hw_solution");
+
   if (isFirebaseLive && fbDb) {
     try {
-      await fbDb.collection("handwrittenSolutions").doc(ps.set.id).set(payload);
-      showToast(`Đã đồng bộ tức thì ${composedPages.length} trang bài chữa A4 lên Cloud!`, "success");
+      await Promise.all(
+        chunksToUpload.map(ch => fbDb.collection("handwrittenSolutions").doc(ch.docId).set(ch.payload))
+      );
+      showToast(`Đã đồng bộ tức thì ${chunksToUpload.length} câu (${mergedPages.length} trang) lên Cloud!`, "success");
     } catch (err) {
-      console.error("Firestore hw_solution error:", err);
-      showToast("Đã lưu cục bộ, nhưng lỗi đồng bộ Cloud: " + err.message, "warn");
+      console.error("Firestore hw_solution chunk error:", err);
+      showToast("Lỗi đồng bộ Cloud: " + (err.message || err), "error");
     }
   } else {
-    showToast("Đã đăng bài chữa A4 (chế độ cục bộ)!", "success");
+    showToast(`Đã lưu ${chunksToUpload.length} câu bài chữa (chế độ cục bộ)!`, "success");
   }
   renderHandwrittenSolutionView(ps.set.id);
   renderManageSetsTable();
   refreshAllViews();
+  updatePracticeActionButtons();
 }
 
 function renderHandwrittenSolutionView(setId) {
