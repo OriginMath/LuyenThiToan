@@ -1551,7 +1551,7 @@ function setCardHTML(s) {
          <button class="btn btn-primary ripple" style="flex:1;" onclick="${isExam ? `startExam('${s.id}')` : `startPractice('${s.id}')`}">
            <i class="fa-solid fa-play"></i> ${isExam ? "Vào phòng khảo thí" : "Bắt đầu luyện đề"}
          </button>
-         ${(!isExam && hasHw && canViewPracticeSolution(s.id)) ? `<button class="btn btn-success btn-sm ripple" onclick="openPracticeHandwritten('${s.id}')" title="Xem bài chữa bảng A4 của giáo viên"><i class="fa-solid fa-pen-nib"></i> Bài chữa</button>` : ""}
+         ${(!isExam && hasHw && canViewPracticeSolution(s.id)) ? `<button class="btn btn-success btn-sm ripple" onclick="exportHandwrittenSolutionPDF('${s.id}')" title="Tải file PDF bài chữa viết tay A4 của giáo viên"><i class="fa-solid fa-file-pdf"></i> Tải PDF bài chữa</button>` : ""}
        </div>`
     : `<button class="btn btn-locked btn-block" onclick="notifyLockedSet('${s.id}')">
          <i class="fa-solid fa-lock"></i> ${!state.user ? "Đăng nhập" : "Chưa cấp quyền"}
@@ -1939,10 +1939,10 @@ function renderSinglePracticeQuestionHTML(q, i) {
     }
   }
 
-  const hwJumpHTML = (hasHw && canViewPracticeSolution(ps.set.id))
-    ? `<div style="margin-top:12px;">
-         <button type="button" class="btn btn-success btn-xs" onclick="document.getElementById('prac-handwritten-view')?.scrollIntoView({behavior:'smooth'})">
-           <i class="fa-solid fa-pen-nib"></i> Giáo viên đã đăng bài chữa bảng A4 — Xem ngay phía dưới
+  const hwJumpHTML = isSub
+    ? `<div style="margin-top:14px;">
+         <button type="button" class="btn btn-primary btn-sm ripple" onclick="openStudentPracticeDetailModal('${ps.set.id}', ${i})">
+           <i class="fa-solid fa-book-open"></i> XEM ĐÁP ÁN CHI TIẾT
          </button>
        </div>`
     : "";
@@ -2050,7 +2050,8 @@ function submitPracticeSession(force = false) {
       <strong style="font-size:16px;color:var(--primary);">Điểm: ${finalScore}</strong>
       <div class="muted">Đúng tuyệt đối ${okCnt}/${ps.questions.length} câu • Sai/Chưa hoàn chỉnh: ${wrongQs.length} câu</div>
     </div>
-    <div style="display:flex;gap:8px;flex-wrap:wrap;">
+    <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
+      ${(state.handwrittenSolutions[ps.set.id] && normalizeHwPages(state.handwrittenSolutions[ps.set.id].pages).length) ? `<button type="button" class="btn btn-primary btn-sm ripple" onclick="exportHandwrittenSolutionPDF('${ps.set.id}')"><i class="fa-solid fa-file-pdf"></i> Tải PDF bài chữa</button>` : ""}
       ${wrongQs.length ? `<button type="button" class="btn btn-warning btn-sm ripple" onclick="startRetryWrongFromPractice()"><i class="fa-solid fa-wrench"></i> Sửa lỗi ${wrongQs.length} câu sai</button>` : `<span class="chip chip-success">Làm đúng hết!</span>`}
     </div>
   `;
@@ -2068,16 +2069,9 @@ function submitPracticeSession(force = false) {
     status: "Luyện đề", details, submittedAt: Date.now()
   };
   state.submissions.unshift(sub);
-  const partRec = {
-    id: `${ps.set.id}_${uid}`, subId: sub.id, uid, studentName,
-    examId: ps.set.id, examTitle: ps.set.title, mode: "practice",
-    status: "Đã nộp luyện đề", score: finalScore, violations: 0, updatedAt: Date.now()
-  };
-  state.participants = [partRec, ...state.participants.filter(p => p.id !== partRec.id)];
   saveAndBroadcast("practice_submit");
   if (isFirebaseLive && fbDb) {
     fbDb.collection("submissions").doc(sub.id).set(sub).catch(() => {});
-    fbDb.collection("participants").doc(partRec.id).set(partRec).catch(() => {});
   }
   refreshAllViews();
   try {
@@ -2607,9 +2601,89 @@ function showSubmissionResultModal(sub) {
   document.getElementById("rev-summary-pill").textContent = `Đúng ${rightCount}/${graded.length} câu`;
   document.getElementById("rev-progress-text").textContent = `${details.length} câu`;
 
+  const revPdfBtn = document.getElementById("rev-pdf-btn");
+  if (revPdfBtn) {
+    const hasHw = !!(state.handwrittenSolutions[sub.examId] && normalizeHwPages(state.handwrittenSolutions[sub.examId].pages).length);
+    revPdfBtn.style.display = (!isExam && hasHw && canViewPracticeSolution(sub.examId)) ? "inline-flex" : "none";
+  }
+
   ov.style.display = "flex";
   renderReviewPalette();
   renderReviewQuestion(true);
+}
+
+function exportReviewHandwrittenPDF() {
+  const sub = state.reviewSession?.sub;
+  if (!sub) return;
+  exportHandwrittenSolutionPDF(sub.examId);
+}
+
+function openStudentPracticeDetailModal(setId, qIdx = null) {
+  if (!canViewPracticeSolution(setId)) {
+    return showToast("Hãy hoàn thành và bấm Nộp & Chấm để xem đáp án chi tiết!", "warn");
+  }
+  const setObj = state.sets.find(s => s.id === setId) || state.pracSession.set;
+  const hw = state.handwrittenSolutions[setId];
+  const normPages = hw ? normalizeHwPages(hw.pages) : [];
+
+  // Determine the current question object if qIdx provided
+  let curQ = null, qInfo = null;
+  if (qIdx !== null && qIdx !== undefined) {
+    const qList = (state.reviewSession.active && state.reviewSession.sub && state.reviewSession.sub.examId === setId)
+      ? (state.reviewSession.sub.details || []).map(x => x.q)
+      : (state.pracSession.active && state.pracSession.set && state.pracSession.set.id === setId)
+        ? state.pracSession.questions
+        : (setObj ? setObj.questions : []);
+    curQ = qList[qIdx] || null;
+    if (curQ) qInfo = getQuestionLocalInfo(qList, qIdx);
+  }
+
+  let ansHtml = "";
+  if (curQ) {
+    let ansVal = "";
+    if (curQ.part === 1) ansVal = `Phương án <strong>${"ABCD"[curQ.answer] || "A"}</strong>`;
+    else if (curQ.part === 2) ansVal = (curQ.statements || []).map(st => `<strong>${st.label})</strong> ${st.answer ? "Đúng" : "Sai"}`).join(" &nbsp;•&nbsp; ");
+    else if (curQ.part === 4) ansVal = "Câu tự luận (xem bài chữa bảng A4 bên dưới)";
+    else ansVal = `<strong>${escapeHtml(curQ.answer || "—")}</strong>`;
+
+    const qTitle = curQ.part === 4
+      ? `Câu tự luận ${qInfo.localNum} (${qInfo.meta.short})`
+      : `Câu ${qInfo.localNum} (${qInfo.meta.short})`;
+
+    ansHtml = `
+      <div style="padding:11px 14px;border-radius:10px;background:var(--primary-soft);border-left:4px solid var(--primary);margin-bottom:14px;font-size:13.5px;">
+        <div><strong>Đáp án chuẩn — ${qTitle}:</strong></div>
+        <div style="margin-top:4px;font-size:14px;color:var(--text);">${ansVal}</div>
+      </div>`;
+  }
+
+  let hwHtml = "";
+  if (normPages.length) {
+    hwHtml = `
+      <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:6px;margin-bottom:10px;">
+        <strong><i class="fa-solid fa-pen-nib"></i> Bài chữa chi tiết của ${escapeHtml(hw.teacherName || "Giáo viên")} (${normPages.length} trang)</strong>
+        <span class="muted">${new Date(hw.updatedAt).toLocaleString("vi-VN")}</span>
+      </div>
+      <div class="handwritten-gallery">
+        ${normPages.map((pg, idx) => `
+          <div class="handwritten-page">
+            <div style="padding:6px 12px;background:var(--bg-base);border-bottom:1px solid var(--border);font-size:12px;font-weight:700;color:var(--primary);">
+              ${escapeHtml(pg.label || ("Trang " + (idx + 1)))}
+            </div>
+            <img src="${pg.src}" alt="Trang A4 ${idx + 1}" onclick="openImageZoomModal(this.src)" />
+          </div>`).join("")}
+      </div>`;
+  } else {
+    hwHtml = `<div class="muted" style="padding:14px;text-align:center;border:1px dashed var(--border);border-radius:10px;">
+      <i class="fa-regular fa-clock"></i> Giáo viên / Quản trị viên chưa đăng bài chữa viết tay cho đề này.
+    </div>`;
+  }
+
+  document.getElementById("result-modal-title").innerHTML = `<i class="fa-solid fa-book-open"></i> Đáp án & Bài chữa chi tiết`;
+  const body = document.getElementById("result-modal-body");
+  body.innerHTML = ansHtml + hwHtml;
+  document.getElementById("result-modal").style.display = "grid";
+  renderMath(body);
 }
 
 function closeReviewOverlay() {
@@ -2730,26 +2804,12 @@ function renderReviewQuestion(animatePage = false) {
         <div style="margin-top:6px;">${q.solution && q.solution.trim() ? q.solution : "<span class='muted'>Chưa có lời giải chi tiết cho câu hỏi này.</span>"}</div>
       </div>`;
   } else {
-    const hw = state.handwrittenSolutions[sub.examId];
-    const normPages = hw ? normalizeHwPages(hw.pages) : [];
-    if (hw && normPages.length) {
-      solutionSection = `
-        <div class="solution-box" style="margin-top:14px;">
-          <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;">
-            <strong><i class="fa-solid fa-pen-nib"></i> Bài chữa bảng A4 của ${escapeHtml(hw.teacherName || "Giáo viên")} (${normPages.length} trang):</strong>
-            <button type="button" class="btn btn-primary btn-xs" onclick="exportHandwrittenSolutionPDF('${sub.examId}')">
-              <i class="fa-solid fa-file-pdf"></i> Tải PDF bài chữa
-            </button>
-          </div>
-          <div class="handwritten-gallery" style="margin-top:10px;">
-            ${normPages.map((pg, pIdx) => `
-              <div class="handwritten-page">
-                <div style="padding:5px 10px;background:var(--bg-base);border-bottom:1px solid var(--border);font-size:11.5px;font-weight:700;color:var(--primary);">${escapeHtml(pg.label || ("Trang " + (pIdx + 1)))}</div>
-                <img src="${pg.src}" alt="Trang A4 ${pIdx + 1}" onclick="openImageZoomModal(this.src)" />
-              </div>`).join("")}
-          </div>
-        </div>`;
-    }
+    solutionSection = `
+      <div style="margin-top:14px;">
+        <button type="button" class="btn btn-primary btn-sm ripple" onclick="openStudentPracticeDetailModal('${sub.examId}', ${idx})">
+          <i class="fa-solid fa-book-open"></i> XEM ĐÁP ÁN CHI TIẾT
+        </button>
+      </div>`;
   }
 
   pane.innerHTML = `
@@ -3647,6 +3707,7 @@ function renderHistory() {
         <td>
           <div class="action-cell-group">
             <button class="btn btn-ghost btn-xs" onclick="openSavedSubmission('${s.id}')"><i class="fa-regular fa-eye"></i> Xem</button>
+            ${(s.mode === "practice" && state.handwrittenSolutions[s.examId] && normalizeHwPages(state.handwrittenSolutions[s.examId].pages).length) ? `<button class="btn btn-success btn-xs" onclick="exportHandwrittenSolutionPDF('${s.examId}')" title="Tải file PDF bài chữa"><i class="fa-solid fa-file-pdf"></i> PDF chữa</button>` : ""}
             ${s.mode === "practice" && !isStaff ? `<button class="btn btn-warning btn-xs" onclick="startPractice('${s.examId}')"><i class="fa-solid fa-wrench"></i> Sửa sai</button>` : ""}
             ${isAdmin ? `<button class="btn btn-danger btn-xs" onclick="adminDeleteSubmission('${s.id}')" title="Xóa bản ghi"><i class="fa-solid fa-trash"></i></button>` : ""}
           </div>
@@ -3706,6 +3767,63 @@ function openSavedSubmission(subId) {
   showSubmissionResultModal(sub);
 }
 
+function isExamParticipantRecord(p) {
+  if (!p) return false;
+  if (p.mode === "practice" || p.status === "Đã nộp luyện đề") return false;
+  const setObj = state.sets.find(s => s.id === p.examId);
+  if (setObj && setObj.mode !== "exam") return false;
+  return true;
+}
+
+async function deleteMonitorRecord(partId) {
+  if (!state.user || (state.user.role !== "admin" && state.user.role !== "teacher")) return;
+  if (!confirm("Xóa bản ghi giám sát này khỏi hệ thống?")) return;
+  state.participants = state.participants.filter(p => p.id !== partId);
+  saveAndBroadcast("participant_delete");
+  if (isFirebaseLive && fbDb) {
+    try {
+      await fbDb.collection("participants").doc(partId).delete();
+    } catch (err) {
+      console.warn("Firestore participant delete:", err);
+    }
+  }
+  renderMonitorTable();
+  showToast("Đã xóa bản ghi giám sát khỏi hệ thống!", "info");
+}
+
+async function clearMonitorRecords() {
+  if (!state.user || (state.user.role !== "admin" && state.user.role !== "teacher")) return;
+  const examFilterEl = document.getElementById("mon-exam-filter");
+  const curFilter = examFilterEl ? examFilterEl.value : "ALL";
+  const msg = curFilter === "ALL"
+    ? "Xóa TOÀN BỘ dữ liệu giám sát đã lưu trên hệ thống?"
+    : "Xóa toàn bộ dữ liệu giám sát của kỳ khảo thí đang chọn?";
+  if (!confirm(msg)) return;
+
+  const toDelete = curFilter === "ALL"
+    ? [...state.participants]
+    : state.participants.filter(p => p.examId === curFilter);
+
+  if (isFirebaseLive && fbDb && toDelete.length) {
+    try {
+      const batch = fbDb.batch();
+      toDelete.forEach(p => batch.delete(fbDb.collection("participants").doc(p.id)));
+      await batch.commit();
+    } catch (err) {
+      console.warn("Firestore clearMonitorRecords:", err);
+    }
+  }
+
+  if (curFilter === "ALL") {
+    state.participants = [];
+  } else {
+    state.participants = state.participants.filter(p => p.examId !== curFilter);
+  }
+  saveAndBroadcast("participant_clear");
+  renderMonitorTable();
+  showToast("Đã xóa dữ liệu giám sát trên hệ thống!", "success");
+}
+
 function renderMonitorTable() {
   const tbody = document.getElementById("monitor-tbody");
   const podBox = document.getElementById("mon-podium-box");
@@ -3713,18 +3831,19 @@ function renderMonitorTable() {
 
   const examFilterEl = document.getElementById("mon-exam-filter");
   const curFilter = examFilterEl ? examFilterEl.value : "ALL";
-  const examSets = state.sets;
+  const examSets = state.sets.filter(s => s.mode === "exam");
 
   if (examFilterEl) {
-    examFilterEl.innerHTML = `<option value="ALL">Tất cả cuộc thi</option>` +
+    examFilterEl.innerHTML = `<option value="ALL">Tất cả kỳ khảo thí</option>` +
       examSets.map(s => `<option value="${s.id}" ${curFilter === s.id ? "selected" : ""}>${escapeHtml(s.title)}</option>`).join("");
   }
 
+  const onlyExamParts = state.participants.filter(isExamParticipantRecord);
   const rowsData = curFilter === "ALL"
-    ? state.participants
-    : state.participants.filter(p => p.examId === curFilter);
+    ? onlyExamParts
+    : onlyExamParts.filter(p => p.examId === curFilter);
 
-  const ranked = [...rowsData].sort((a, b) => Number(b.score || 0) - Number(a.score || 0));
+  const ranked = [...rowsData].filter(x => x.score !== "-" && !isNaN(Number(x.score))).sort((a, b) => Number(b.score || 0) - Number(a.score || 0));
   if (podBox) {
     if (ranked.length >= 1) {
       const top3 = ranked.slice(0, 3);
@@ -3744,7 +3863,7 @@ function renderMonitorTable() {
     const organizer = examObj?.organizerName || (state.user?.role === "teacher" ? state.user.name : "Quản trị / Giáo viên");
     const stuObj = state.usersMap[p.uid];
     const stuClass = allClasses.find(c => (c.students || []).includes(stuObj?.username || ""))?.name;
-    const subObj = state.submissions.find(sb => sb.examId === p.examId && sb.uid === p.uid);
+    const subObj = state.submissions.find(sb => sb.examId === p.examId && sb.uid === p.uid && sb.mode === "exam");
 
     return `<tr>
       <td>
@@ -3763,11 +3882,12 @@ function renderMonitorTable() {
       <td>
         <div class="action-cell-group">
           <span class="chip ${p.status === 'Bị truất quyền thi' ? 'chip-danger' : 'chip-primary'}">${escapeHtml(p.status)}</span>
-          ${subObj ? `<button class="btn btn-ghost btn-xs" onclick="openSavedSubmission('${subObj.id}')"><i class="fa-solid fa-pen-to-square"></i> Xem & Sửa</button>` : ""}
+          ${subObj ? `<button class="btn btn-ghost btn-xs" onclick="openSavedSubmission('${subObj.id}')"><i class="fa-solid fa-pen-to-square"></i> Xem</button>` : ""}
+          <button class="btn btn-danger btn-xs" onclick="deleteMonitorRecord('${p.id}')" title="Xóa khỏi giám sát"><i class="fa-solid fa-trash"></i></button>
         </div>
       </td>
     </tr>`;
-  }).join("") : `<tr><td colspan="6" class="muted">Chưa có thí sinh tham gia kỳ khảo thí.</td></tr>`;
+  }).join("") : `<tr><td colspan="6" class="muted">Chưa có thí sinh tham gia kỳ khảo thí nào.</td></tr>`;
 }
 
 function compressImageFile(file, maxDim = 1000, quality = 0.82) {
@@ -5056,23 +5176,19 @@ async function publishHandwrittenSolution() {
 function renderHandwrittenSolutionView(setId) {
   const box = document.getElementById("prac-handwritten-view");
   if (!box) return;
-  const hw = state.handwrittenSolutions[setId];
-  const setObj = state.sets.find(s => s.id === setId) || state.pracSession.set;
-  const hasAccess = setObj ? canAccessSet(setObj).allowed : true;
-  const normPages = hw ? normalizeHwPages(hw.pages) : [];
-
-  if (!hw || !normPages.length || !hasAccess) {
+  const isStaff = state.user && (state.user.role === "admin" || state.user.role === "teacher");
+  // Học sinh KHÔNG hiển thị khung bảng đáp án chuẩn / danh sách trang A4 ở cuối trang
+  if (!isStaff) {
     box.style.display = "none";
+    box.innerHTML = "";
     return;
   }
+  const hw = state.handwrittenSolutions[setId];
+  const setObj = state.sets.find(s => s.id === setId) || state.pracSession.set;
+  const normPages = hw ? normalizeHwPages(hw.pages) : [];
 
-  if (!canViewPracticeSolution(setId)) {
-    box.style.display = "block";
-    box.innerHTML = `
-      <div style="display:flex;align-items:center;gap:10px;padding:6px 4px;color:var(--muted);font-size:13.5px;">
-        <i class="fa-solid fa-lock" style="color:var(--warning);font-size:16px;"></i>
-        <span>Giáo viên đã đăng <strong>Đáp án chuẩn & Bài chữa bảng A4 (${normPages.length} trang)</strong>. Hãy hoàn thành và bấm <strong>Nộp & Chấm</strong> để mở khóa xem & tải PDF ngay!</span>
-      </div>`;
+  if (!hw || !normPages.length) {
+    box.style.display = "none";
     return;
   }
 
