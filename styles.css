@@ -508,24 +508,123 @@ input:checked + .slider:before { transform: translateX(17px); }
 .wb-select { padding: 4px 8px; border-radius: 7px; border: 1px solid var(--border); background: var(--surface-solid); color: var(--text); font-size: 12px; font-weight: 600; cursor: pointer; }
 .wb-page-pill { font-family: 'JetBrains Mono', monospace; font-size: 11.5px; font-weight: 700; padding: 4px 9px; border-radius: 7px; background: var(--primary-soft); color: var(--primary); }
 
-.wb-a4-stage {
+.wb-workspace {
+  display: flex;
   width: 100%;
+  height: 76vh;
+  min-height: 540px;
+  border-radius: 14px;
+  border: 1px solid var(--border);
+  background: rgba(148, 163, 184, 0.14);
+  overflow: hidden;
+}
+.prac-board-card.wb-fullscreen .wb-workspace {
+  flex: 1;
+  height: auto;
+}
+.wb-pages-sidebar {
+  width: 148px;
+  min-width: 148px;
+  background: var(--surface-solid);
+  border-right: 1px solid var(--border);
+  overflow-y: auto;
+  padding: 10px 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  transition: width 0.22s ease, min-width 0.22s ease, padding 0.22s ease, opacity 0.2s ease;
+}
+.wb-workspace.sidebar-hidden .wb-pages-sidebar {
+  width: 0;
+  min-width: 0;
+  padding: 0;
+  border-right: none;
+  opacity: 0;
+  overflow: hidden;
+}
+.wb-pages-thumbs {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.wb-thumb-item {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  padding: 7px 6px;
+  border-radius: 9px;
+  cursor: pointer;
+  border: 1.5px solid transparent;
+  transition: background 0.15s ease, border-color 0.15s ease;
+}
+.wb-thumb-item:hover {
+  background: var(--primary-soft);
+}
+.wb-thumb-item.active {
+  background: #0369a1;
+  border-color: #0284c7;
+  color: #ffffff;
+}
+.wb-thumb-num {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 11.5px;
+  font-weight: 800;
+  min-width: 16px;
+  padding-top: 2px;
+}
+.wb-thumb-card {
+  flex: 1;
+  aspect-ratio: 1 / 1.414;
+  background: #ffffff;
+  border-radius: 5px;
+  border: 1px solid rgba(15, 23, 42, 0.18);
+  overflow: hidden;
+  box-shadow: 0 3px 8px rgba(15, 23, 42, 0.12);
+}
+.wb-thumb-card img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+.wb-a4-stage {
+  flex: 1;
+  min-width: 0;
+  overflow: auto;
+  padding: 18px;
   display: flex;
   justify-content: center;
-  padding: 8px;
-  border-radius: 14px;
-  background: rgba(148, 163, 184, 0.12);
+  align-items: flex-start;
 }
 .wb-canvas-stack {
   position: relative;
-  width: 100%;
-  max-width: 960px;
-  aspect-ratio: 1.414 / 1;
+  width: 780px;
+  max-width: none;
+  flex-shrink: 0;
+  aspect-ratio: 1 / 1.414;
   background-color: #ffffff;
-  border-radius: 10px;
-  border: 1px solid rgba(15, 23, 42, 0.14);
-  box-shadow: 0 18px 40px -15px rgba(15, 23, 42, 0.25);
+  border-radius: 6px;
+  border: 1px solid rgba(15, 23, 42, 0.18);
+  box-shadow: 0 18px 40px -15px rgba(15, 23, 42, 0.28);
   overflow: hidden;
+  transition: width 0.12s ease;
+}
+.wb-zoom-ctrl {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 6px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: var(--bg-base);
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 11.5px;
+  font-weight: 700;
+}
+.scrble-eraser-pop {
+  width: 224px;
+  left: auto;
+  right: 0;
 }
 .wb-canvas-stack canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; touch-action: none; }
 #teacher-bg-canvas { z-index: 0; pointer-events: none; }
@@ -1217,6 +1316,8 @@ input:checked + .slider:before { transform: translateX(17px); }
 @media (max-width: 640px) {
   .sync-pill { display: none; }
 }
+
+
 /* ================= CHỐNG BÔI ĐEN & SAO CHÉP CÂU HỎI ================= */
 #practice-overlay,
 #exam-modal,
