@@ -1393,3 +1393,9 @@ input:checked + .slider:before { transform: translateX(17px); }
     padding: 10px;
   }
 }
+
+
+/* ================= SỬA LỖI MODAL XEM ĐÁP ÁN CHI TIẾT BỊ CHE KHI XEM LẠI ================= */
+#result-modal {
+  z-index: 10500 !important;
+}
