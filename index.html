@@ -23,7 +23,7 @@
   <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-auth-compat.js"></script>
   <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore-compat.js"></script>
 
-  <link rel="stylesheet" href="styles.css?v=17" />
+  <link rel="stylesheet" href="styles.css?v=18" />
 </head>
 <body>
   <div id="custom-bg-layer"></div>
@@ -676,6 +676,9 @@
                 <button class="btn btn-success btn-sm" onclick="exportResultsCSV()">
                   <i class="fa-solid fa-file-excel"></i> Xuất CSV
                 </button>
+                <button type="button" class="btn btn-danger btn-sm" onclick="clearMonitorRecords()" title="Xóa dữ liệu giám sát trên hệ thống">
+                  <i class="fa-solid fa-trash"></i> Xóa giám sát
+                </button>
               </div>
             </div>
             <div id="mon-podium-box" style="margin-bottom:12px;"></div>
@@ -1013,6 +1016,9 @@
       <div class="exam-controls">
         <span class="chip chip-success" id="rev-score-pill" style="font-size:13px;padding:6px 12px;">Điểm: 0</span>
         <span class="chip chip-primary" id="rev-summary-pill" style="font-size:12.5px;padding:6px 11px;">Đúng 0/0</span>
+        <button type="button" class="btn btn-primary btn-sm" id="rev-pdf-btn" style="display:none;" onclick="exportReviewHandwrittenPDF()">
+          <i class="fa-solid fa-file-pdf"></i> Tải PDF bài chữa
+        </button>
         <button class="icon-btn" onclick="adjustExamFont(-1)" title="Giảm cỡ chữ">A-</button>
         <button class="icon-btn" onclick="adjustExamFont(1)" title="Tăng cỡ chữ">A+</button>
         <button class="btn btn-danger btn-sm" onclick="closeReviewOverlay()">
@@ -1188,6 +1194,6 @@
   </footer>
 
   <div id="toast-container" class="toast-container"></div>
-  <script src="app.js?v=17"></script>
+  <script src="app.js?v=18"></script>
 </body>
 </html>
