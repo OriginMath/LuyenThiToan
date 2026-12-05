@@ -23,7 +23,7 @@
   <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-auth-compat.js"></script>
   <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore-compat.js"></script>
 
-  <link rel="stylesheet" href="styles.css?v=16" />
+  <link rel="stylesheet" href="styles.css?v=17" />
 </head>
 <body>
   <div id="custom-bg-layer"></div>
@@ -564,6 +564,45 @@
             </form>
           </div>
 
+          <div class="panel glass admin-only" id="admin-create-student-box" style="display:none;">
+            <h3><i class="fa-solid fa-user-graduate"></i> Cấp tài khoản Học sinh</h3>
+            <form onsubmit="createStudentAccount(event)" style="margin-top:12px;">
+              <div class="form-grid">
+                <div class="field">
+                  <label>Họ và tên học sinh</label>
+                  <input type="text" id="s-name" required placeholder="Nhập họ tên học sinh..." />
+                </div>
+                <div class="field">
+                  <label>Tên người dùng</label>
+                  <input type="text" id="s-username" required placeholder="VD: hs_nguyenvana" oninput="validateUsernameField(this, 's-user-hint')" />
+                  <small id="s-user-hint" class="field-hint"></small>
+                </div>
+                <div class="field">
+                  <label>Lớp</label>
+                  <select id="s-grade">
+                    <option value="10">Lớp 10</option>
+                    <option value="11">Lớp 11</option>
+                    <option value="12" selected>Lớp 12</option>
+                  </select>
+                </div>
+                <div class="field">
+                  <label>Giới tính</label>
+                  <select id="s-gender">
+                    <option value="Nam">Nam</option>
+                    <option value="Nữ">Nữ</option>
+                  </select>
+                </div>
+                <div class="field">
+                  <label>Mật khẩu</label>
+                  <input type="password" id="s-pass" required placeholder="Tối thiểu 6 ký tự..." />
+                </div>
+              </div>
+              <button type="submit" class="btn btn-success btn-sm">
+                <i class="fa-solid fa-user-plus"></i> Cấp tài khoản Học sinh
+              </button>
+            </form>
+          </div>
+
           <!-- TẠO & QUẢN LÝ LỚP HỌC THEO HẠNG MỤC (10, 11, 12, THPTQG, HSG) -->
           <div class="panel glass">
             <h3><i class="fa-solid fa-school"></i> Quản lý lớp học theo hạng mục</h3>
@@ -659,12 +698,24 @@
         </div>
       </main>
 
-      <!-- VIEW 7: BẢNG DẠY HỌC CHUẨN SCRBLE INK (CHỈ GIÁO VIÊN & QUẢN TRỊ) -->
+      <!-- VIEW 7: BẢNG DẠY HỌC (CHỈ GIÁO VIÊN & QUẢN TRỊ) -->
       <main class="view" id="view-whiteboard">
         <div class="view-head">
-          <h2><i class="fa-solid fa-chalkboard"></i> Bảng dạy học A4 (Scrble Ink)</h2>
+          <h2><i class="fa-solid fa-chalkboard"></i> Bảng dạy học</h2>
           <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
-            <input type="text" id="tb-lesson-title" class="input-sm" style="min-width:220px;" placeholder="Tên bài giảng (dùng khi xuất PDF)..." />
+            <input type="text" id="tb-lesson-title" class="input-sm" style="min-width:210px;" placeholder="Tên bài giảng..." />
+            <button type="button" class="btn btn-success btn-sm" onclick="saveCurrentTeachingLesson()">
+              <i class="fa-solid fa-floppy-disk"></i> Lưu bài dạy
+            </button>
+            <button type="button" class="btn btn-ghost btn-sm" onclick="newTeachingLesson()">
+              <i class="fa-solid fa-file-circle-plus"></i> Bài mới
+            </button>
+            <select id="tb-saved-lessons-select" class="input-sm" style="max-width:220px;" onchange="loadSavedTeachingLesson(this.value)">
+              <option value="">— Mở bài dạy đã lưu —</option>
+            </select>
+            <button type="button" class="btn btn-danger btn-xs" id="tb-delete-lesson-btn" style="display:none;" onclick="deleteCurrentTeachingLesson()" title="Xóa bài dạy đang mở">
+              <i class="fa-solid fa-trash"></i>
+            </button>
           </div>
         </div>
         <div id="teaching-board-host"></div>
@@ -714,6 +765,7 @@
       <div class="prac-board-card glass" id="teacher-board-wrap" style="display:none;">
         <div class="scrble-topbar">
           <div class="scrble-group">
+            <button type="button" class="scrble-icon-btn active" id="wb-sidebar-toggle-btn" onclick="toggleWbPagesSidebar()" title="Ẩn/hiện danh sách trang bên trái"><i class="fa-solid fa-bars"></i></button>
             <button type="button" class="scrble-icon-btn" onclick="wbUndo()" title="Hoàn tác (Ctrl+Z)"><i class="fa-solid fa-rotate-left"></i></button>
             <button type="button" class="scrble-icon-btn" onclick="wbRedo()" title="Làm lại"><i class="fa-solid fa-rotate-right"></i></button>
             <button type="button" class="scrble-icon-btn" onclick="wbAddPage()" title="Thêm trang A4 mới"><i class="fa-solid fa-file-circle-plus"></i></button>
@@ -834,18 +886,34 @@
               </div>
             </div>
 
-            <!-- 2 loại tẩy riêng biệt với biểu tượng hình tròn to rõ -->
-            <button type="button" class="scrble-icon-btn wb-btn" data-tool="eraser-stroke" onclick="setWbTool('eraser-stroke', this)" title="Tẩy cả đường vẽ (di qua đường/hình là xóa hẳn)">
-              <i class="fa-solid fa-circle-xmark"></i>
-            </button>
-            <button type="button" class="scrble-icon-btn wb-btn" data-tool="eraser-detail" onclick="setWbTool('eraser-detail', this)" title="Tẩy từng chi tiết nhỏ">
-              <i class="fa-solid fa-eraser"></i>
-            </button>
+            <!-- 1 công cụ Tẩy tích hợp (chọn chế độ + chỉnh kích cỡ) -->
+            <div class="scrble-popover-wrap">
+              <button type="button" class="scrble-icon-btn wb-btn" id="scrble-eraser-main-btn" data-tool="eraser" onclick="onScrbleEraserBtnClick(event)" title="Tẩy (bấm để chọn chế độ & kích cỡ)">
+                <i class="fa-solid fa-eraser"></i>
+              </button>
+              <div class="scrble-popover scrble-eraser-pop" id="scrble-eraser-popover" onclick="event.stopPropagation()">
+                <div class="scrble-pop-title">Chế độ tẩy</div>
+                <div style="display:grid;grid-template-columns:1fr 1fr;gap:6px;margin-bottom:10px;">
+                  <button type="button" class="btn btn-xs btn-primary" id="wb-er-mode-stroke" onclick="setWbEraserMode('eraser-stroke')">Tẩy cả nét</button>
+                  <button type="button" class="btn btn-xs btn-ghost" id="wb-er-mode-detail" onclick="setWbEraserMode('eraser-detail')">Tẩy chi tiết</button>
+                </div>
+                <div class="scrble-pop-title">Kích cỡ tẩy: <span id="wb-eraser-size-label">22px</span></div>
+                <div style="display:flex;align-items:center;justify-content:center;height:44px;margin-bottom:4px;">
+                  <div id="wb-eraser-size-preview" style="width:22px;height:22px;border-radius:50%;border:2px solid #dc2626;background:rgba(239,68,68,0.16);"></div>
+                </div>
+                <input type="range" id="wb-eraser-size" class="om-slider" min="8" max="60" step="2" value="22" oninput="updateWbEraserSize(this.value)" style="width:100%;" />
+              </div>
+            </div>
 
             
           </div>
 
           <div class="scrble-group" style="margin-left:auto;">
+            <div class="wb-zoom-ctrl" title="Phóng to / Thu nhỏ trang viết">
+              <button type="button" class="scrble-mini-btn" onclick="adjustWbZoom(-15)" title="Thu nhỏ"><i class="fa-solid fa-minus"></i></button>
+              <span id="wb-zoom-label" onclick="setWbZoom(100)" style="cursor:pointer;" title="Đặt lại 100%">100%</span>
+              <button type="button" class="scrble-mini-btn" onclick="adjustWbZoom(15)" title="Phóng to"><i class="fa-solid fa-plus"></i></button>
+            </div>
             <select id="wb-bg-select" class="wb-select" onchange="setWbBgMode(this.value)" title="Nền giấy A4">
               <option value="grid" selected>Lưới ô vuông</option>
               <option value="lined">Dòng kẻ ngang</option>
@@ -859,11 +927,16 @@
           </div>
         </div>
 
-        <div class="wb-a4-stage">
-          <div class="wb-canvas-stack" id="wb-canvas-stack">
-            <canvas id="teacher-whiteboard" width="1240" height="877"></canvas>
-            <canvas id="teacher-laser-canvas" width="1240" height="877"></canvas>
-            <input type="text" id="wb-floating-text-input" class="wb-floating-text" placeholder="Nhập chữ rồi nhấn Enter..." style="display:none;" onkeydown="onWbTextKeydown(event)" onblur="commitWbFloatingText()" />
+        <div class="wb-workspace" id="wb-workspace">
+          <aside class="wb-pages-sidebar" id="wb-pages-sidebar">
+            <div id="wb-pages-thumbs" class="wb-pages-thumbs"></div>
+          </aside>
+          <div class="wb-a4-stage" id="wb-a4-stage">
+            <div class="wb-canvas-stack" id="wb-canvas-stack">
+              <canvas id="teacher-whiteboard" width="1000" height="1414"></canvas>
+              <canvas id="teacher-laser-canvas" width="1000" height="1414"></canvas>
+              <input type="text" id="wb-floating-text-input" class="wb-floating-text" placeholder="Nhập chữ rồi nhấn Enter..." style="display:none;" onkeydown="onWbTextKeydown(event)" onblur="commitWbFloatingText()" />
+            </div>
           </div>
         </div>
       </div>
@@ -983,10 +1056,7 @@
         <h3><i class="fa-solid fa-user-shield"></i> Origin Math</h3>
         <button class="icon-btn" onclick="closeModal('auth-modal')"><i class="fa-solid fa-xmark"></i></button>
       </div>
-      <div class="auth-tabs">
-        <button class="auth-tab active" onclick="switchAuthTab('login', this)">Đăng nhập</button>
-        <button class="auth-tab" onclick="switchAuthTab('register', this)">Đăng ký học sinh</button>
-      </div>
+      <p class="muted" style="margin-bottom:12px;font-size:12.5px;">Đăng nhập bằng tài khoản được Quản trị viên cấp.</p>
       <form id="auth-form" onsubmit="handleAuthSubmit(event)">
         <div class="field reg-only" style="display:none;">
           <label>Họ và tên</label>
@@ -1118,6 +1188,6 @@
   </footer>
 
   <div id="toast-container" class="toast-container"></div>
-  <script src="app.js?v=16"></script>
+  <script src="app.js?v=17"></script>
 </body>
 </html>
