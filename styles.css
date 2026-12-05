@@ -1347,3 +1347,49 @@ input:checked + .slider:before { transform: translateX(17px); }
   user-select: text;
   -webkit-touch-callout: default;
 }
+
+
+/* ================= SỬA TRÀN POPOVER, LINH ĐỘNG ZOOM & BỎ THANH TRƯỢT LỒNG NHAU ================= */
+.scrble-popover {
+  max-width: min(260px, calc(100vw - 24px));
+  z-index: 200;
+}
+.scrble-shapes-pop,
+.scrble-eraser-pop {
+  left: auto !important;
+  right: 0 !important;
+  max-width: min(240px, calc(100vw - 24px));
+}
+.scrble-topbar {
+  max-width: 100%;
+  overflow: visible;
+}
+.wb-canvas-stack {
+  width: min(780px, 100%);
+}
+/* Trong Luyện đề (khi không toàn màn hình): chỉ dùng 1 thanh trượt chung phía ngoài, không tạo thanh trượt dọc lồng nhau */
+#practice-overlay #teacher-board-wrap:not(.wb-fullscreen) .wb-workspace {
+  height: auto !important;
+  min-height: 0 !important;
+  overflow: visible !important;
+  align-items: flex-start;
+}
+#practice-overlay #teacher-board-wrap:not(.wb-fullscreen) .wb-a4-stage {
+  overflow-y: visible !important;
+  overflow-x: auto !important;
+}
+#practice-overlay #teacher-board-wrap:not(.wb-fullscreen) .wb-pages-sidebar {
+  position: sticky;
+  top: 10px;
+  max-height: 80vh;
+}
+/* Linh động khi phóng to trình duyệt hoặc màn hình nhỏ */
+@media (max-width: 900px) {
+  .wb-pages-sidebar {
+    width: 104px;
+    min-width: 104px;
+  }
+  .wb-a4-stage {
+    padding: 10px;
+  }
+}
