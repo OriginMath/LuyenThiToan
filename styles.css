@@ -1399,3 +1399,47 @@ input:checked + .slider:before { transform: translateX(17px); }
 #result-modal {
   z-index: 10500 !important;
 }
+
+
+/* ================= Ô TÌM KIẾM THÊM HỌC SINH VÀO LỚP ================= */
+.cls-search-wrap {
+  position: relative;
+  min-width: 240px;
+  flex: 1;
+  max-width: 340px;
+}
+.cls-search-wrap input {
+  width: 100%;
+}
+.cls-search-results {
+  display: none;
+  position: absolute;
+  top: calc(100% + 4px);
+  left: 0;
+  right: 0;
+  max-height: 220px;
+  overflow-y: auto;
+  background: var(--surface-solid);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  box-shadow: 0 12px 28px rgba(0, 0, 0, 0.25);
+  z-index: 120;
+  padding: 4px;
+}
+.cls-search-results.open {
+  display: block;
+}
+.cls-search-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 7px 9px;
+  border-radius: 7px;
+  cursor: pointer;
+  font-size: 12.5px;
+  transition: background 0.12s ease;
+}
+.cls-search-item:hover {
+  background: var(--primary-soft);
+}
