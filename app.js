@@ -993,13 +993,23 @@ async function handleAuthSubmit(e) {
 
   const digest = await CryptoEngine.pbkdf2Hex(`${username}::${password}`, _OM_VAULT.s2, 1000);
 
+  const verifyUserPassHash = async (uObj) => {
+    if (!uObj || !uObj.passHash) return false;
+    if (uObj.passHash === digest) return true;
+    if (uObj.passSaltUser && uObj.passSaltUser !== username) {
+      const altDigest = await CryptoEngine.pbkdf2Hex(`${uObj.passSaltUser}::${password}`, _OM_VAULT.s2, 1000);
+      if (uObj.passHash === altDigest) return true;
+    }
+    return false;
+  };
+
   // Đồng bộ kiểm tra trực tiếp trên Cloud Firestore nếu đang kết nối (giúp đăng nhập trên thiết bị mới tức thì 100%)
   if (isFirebaseLive && fbDb) {
     try {
       const snap = await fbDb.collection("users").where("username", "==", username).limit(1).get();
       if (!snap.empty) {
         const docData = snap.docs[0].data();
-        if (docData.passHash && docData.passHash === digest) {
+        if (await verifyUserPassHash(docData)) {
           const syncedUser = { uid: snap.docs[0].id, ...docData };
           state.usersMap[syncedUser.uid] = syncedUser;
           state.user = syncedUser;
@@ -1014,9 +1024,13 @@ async function handleAuthSubmit(e) {
     } catch (_) {}
   }
 
-  const found = Object.values(state.usersMap).find(
-    u => (u.username || "").toLowerCase() === username && u.passHash === digest
-  );
+  let found = null;
+  for (const u of Object.values(state.usersMap)) {
+    if ((u.username || "").toLowerCase() === username && await verifyUserPassHash(u)) {
+      found = u;
+      break;
+    }
+  }
   if (!found) return showToast("Sai tên người dùng hoặc mật khẩu!", "error");
   state.user = found;
   saveAndBroadcast("user_login");
@@ -1115,9 +1129,17 @@ function handleAvatarUpload(e) {
 async function saveProfileChanges(e) {
   e.preventDefault();
   if (!state.user) return;
-  const newUsername = document.getElementById("prof-username").value;
+  const oldUsername = (state.user.username || "").trim().toLowerCase();
+  const newUsername = document.getElementById("prof-username").value.trim().toLowerCase();
   if (!USERNAME_REGEX.test(newUsername)) return showToast("Tên người dùng chỉ gồm a-z, 0-9, _ (4-24 ký tự).", "error");
-  state.user.name = document.getElementById("prof-name").value.trim();
+
+  const dup = Object.values(state.usersMap).some(
+    u => u.uid !== state.user.uid && (u.username || "").toLowerCase() === newUsername
+  );
+  if (dup) return showToast("Tên người dùng này đã có người khác sử dụng!", "error");
+
+  const newName = document.getElementById("prof-name").value.trim();
+  state.user.name = newName;
   state.user.username = newUsername;
   if (state.user.role === "student") {
     state.user.grade = document.getElementById("prof-grade").value;
@@ -1128,17 +1150,64 @@ async function saveProfileChanges(e) {
 
   if (newPass) {
     if (newPass.length < 6) return showToast("Mật khẩu mới tối thiểu 6 ký tự!", "warn");
-    if (isFirebaseLive && fbAuth.currentUser) {
-      await fbAuth.currentUser.updatePassword(newPass).catch(err => showToast(err.message, "error"));
-    } else {
-      state.user.passHash = await CryptoEngine.pbkdf2Hex(`${state.user.username}::${newPass}`, _OM_VAULT.s2, 1000);
+    state.user.passHash = await CryptoEngine.pbkdf2Hex(`${newUsername}::${newPass}`, _OM_VAULT.s2, 1000);
+    state.user.passSaltUser = newUsername;
+    if (isFirebaseLive && fbAuth && fbAuth.currentUser) {
+      await fbAuth.currentUser.updatePassword(newPass).catch(() => {});
     }
+  } else if (newUsername !== oldUsername && !state.user.passSaltUser) {
+    // Giữ nguyên salt cũ để mật khẩu hiện tại không bị hỏng khi đổi tên người dùng
+    state.user.passSaltUser = oldUsername;
   }
+
+  // Đồng bộ tên người dùng mới sang toàn bộ Lớp học (classesMap) và Danh sách phòng thi (allowedStudents)
+  let classesChanged = false;
+  const updatedExams = [];
+  if (newUsername !== oldUsername) {
+    Object.keys(state.classesMap || {}).forEach(tr => {
+      (state.classesMap[tr] || []).forEach(cls => {
+        if (Array.isArray(cls.students)) {
+          const idx = cls.students.findIndex(u => String(u).toLowerCase() === oldUsername);
+          if (idx !== -1) {
+            cls.students[idx] = newUsername;
+            classesChanged = true;
+          }
+        }
+      });
+    });
+    state.sets.forEach(s => {
+      if (Array.isArray(s.allowedStudents)) {
+        const idx = s.allowedStudents.findIndex(u => String(u).toLowerCase() === oldUsername);
+        if (idx !== -1) {
+          s.allowedStudents[idx] = newUsername;
+          updatedExams.push(s);
+        }
+      }
+    });
+  }
+
+  // Đồng bộ họ tên mới sang lịch sử làm bài và giám sát cục bộ
+  state.submissions.forEach(sub => { if (sub.uid === state.user.uid) sub.studentName = newName; });
+  state.participants.forEach(p => { if (p.uid === state.user.uid) p.studentName = newName; });
+
   state.usersMap[state.user.uid] = { ...state.user };
-  saveAndBroadcast("profile");
-  if (isFirebaseLive) await fbDb.collection("users").doc(state.user.uid).set(state.user, { merge: true }).catch(() => {});
-  renderUserUI(); openProfileView();
-  showToast("Đã lưu thông tin!", "success");
+  saveAndBroadcast(classesChanged ? "class_student_add" : "profile");
+
+  if (isFirebaseLive && fbDb) {
+    const syncTasks = [fbDb.collection("users").doc(state.user.uid).set(state.user, { merge: true })];
+    if (classesChanged) {
+      syncTasks.push(fbDb.collection("systemState").doc("classes").set({ classesMap: state.classesMap, updatedAt: Date.now() }, { merge: true }));
+    }
+    updatedExams.forEach(s => {
+      syncTasks.push(fbDb.collection("exams").doc(s.id).set({ allowedStudents: s.allowedStudents }, { merge: true }));
+    });
+    await Promise.all(syncTasks).catch(() => {});
+  }
+
+  renderUserUI();
+  refreshAllViews();
+  openProfileView();
+  showToast("Đã lưu & đồng bộ thông tin trên toàn hệ thống!", "success");
 }
 
 // ---------------- PHÂN QUYỀN & QUẢN LÝ LỚP 10, 11, 12, THPTQG, HSG ----------------
@@ -1410,12 +1479,53 @@ function populateTargetClassDropdown() {
     allClasses.map(c => `<option value="${escapeHtml(c.name)}">Chỉ lớp ${escapeHtml(c.name)} (${gradeBadgeLabel(c.track)})</option>`).join("");
 }
 
+function onClassMemberSearchInput(track, clsId, inputEl) {
+  const resBox = document.getElementById(`cls-res-${clsId}`);
+  if (!resBox) return;
+  const kw = (inputEl.value || "").trim().toLowerCase();
+  const cls = (state.classesMap[track] || []).find(c => c.id === clsId);
+  const existingSet = new Set((cls?.students || []).map(x => String(x).toLowerCase()));
+
+  const candidates = Object.values(state.usersMap).filter(u => {
+    if (u.role !== "student" && u.role !== "teacher") return false;
+    if (existingSet.has((u.username || "").toLowerCase())) return false;
+    if (!kw) return true;
+    return (u.name || "").toLowerCase().includes(kw) || (u.username || "").toLowerCase().includes(kw);
+  }).slice(0, 20);
+
+  if (!candidates.length) {
+    resBox.innerHTML = `<div class="muted" style="padding:8px;text-align:center;">Không tìm thấy tài khoản phù hợp.</div>`;
+  } else {
+    resBox.innerHTML = candidates.map(u => {
+      const roleTag = u.role === "teacher" ? `<span class="chip chip-success" style="font-size:10px;padding:1px 6px;">GV</span>` : `<span class="chip chip-primary" style="font-size:10px;padding:1px 6px;">L${u.grade || ""}</span>`;
+      return `
+        <div class="cls-search-item" onmousedown="event.preventDefault(); addStudentToClass('${track}', '${clsId}', '${escapeHtml(u.username)}');">
+          <div style="min-width:0;">
+            <strong style="display:block;">${escapeHtml(u.name)}</strong>
+            <small class="muted">@${escapeHtml(u.username)}</small>
+          </div>
+          <div style="display:flex;align-items:center;gap:5px;flex-shrink:0;">
+            ${roleTag}
+            <span class="btn btn-primary btn-xs">+ Thêm</span>
+          </div>
+        </div>`;
+    }).join("");
+  }
+  resBox.classList.add("open");
+}
+
+function closeClassMemberSearch(clsId) {
+  setTimeout(() => {
+    document.getElementById(`cls-res-${clsId}`)?.classList.remove("open");
+  }, 150);
+}
+
 function renderClassManagerUI() {
   const box = document.getElementById("cls-rooms-list");
   if (!box) return;
   const track = document.getElementById("cls-track-select")?.value || "12";
   const classes = state.classesMap[track] || [];
-  const allStudents = Object.values(state.usersMap).filter(u => u.role === "student");
+  const allMembers = Object.values(state.usersMap).filter(u => u.role === "student" || u.role === "teacher");
   populateTargetClassDropdown();
 
   if (!classes.length) {
@@ -1425,34 +1535,37 @@ function renderClassManagerUI() {
 
   box.innerHTML = classes.map(cls => {
     const canEdit = canManageTrackOrClass(track, cls);
+    const displayTitle = /^lớp\s+/i.test(cls.name || "") ? cls.name : `Lớp ${cls.name}`;
     const stuChips = cls.students.map(uname => {
-      const stObj = allStudents.find(s => s.username === uname);
-      const label = stObj ? `${stObj.name} (@${uname})` : `@${uname}`;
+      const mObj = allMembers.find(s => (s.username || "").toLowerCase() === String(uname).toLowerCase());
+      const label = mObj ? `${mObj.name} (@${mObj.username})` : `@${uname}`;
+      const chipCls = mObj && mObj.role === "teacher" ? "chip-success" : "chip-primary";
       const rmBtn = canEdit
-        ? `<button type="button" style="border:none;background:none;color:inherit;cursor:pointer;font-weight:800;" onclick="removeStudentFromClass('${track}', '${cls.id}', '${uname}')" title="Xóa khỏi lớp">×</button>`
+        ? `<button type="button" style="border:none;background:none;color:inherit;cursor:pointer;font-weight:800;" onclick="removeStudentFromClass('${track}', '${cls.id}', '${escapeHtml(uname)}')" title="Xóa khỏi lớp">×</button>`
         : "";
-      return `<span class="chip chip-primary" style="gap:6px;">${escapeHtml(label)} ${rmBtn}</span>`;
+      return `<span class="chip ${chipCls}" style="gap:6px;">${escapeHtml(label)} ${rmBtn}</span>`;
     }).join("");
-
-    const opts = allStudents.map(s => `<option value="${s.username}">${escapeHtml(s.name)} (@${escapeHtml(s.username)})</option>`).join("");
 
     return `
       <div class="scoring-box" style="margin-bottom:0;background:var(--surface-solid);border:1px solid var(--border);">
         <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:8px;">
-          <strong><i class="fa-solid fa-users-rectangle"></i> Lớp ${escapeHtml(cls.name)} (${cls.students.length} HS)</strong>
+          <strong><i class="fa-solid fa-users-rectangle"></i> ${escapeHtml(displayTitle)} (${cls.students.length} thành viên)</strong>
           ${canEdit ? `
-            <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;">
-              <select class="input-sm" onchange="if(this.value){addStudentToClass('${track}', '${cls.id}', this.value); this.value='';}">
-                <option value="">+ Thêm học sinh vào lớp...</option>
-                ${opts}
-              </select>
+            <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;flex:1;justify-content:flex-end;">
+              <div class="cls-search-wrap">
+                <input type="text" class="input-sm" placeholder="🔍 Tìm tên hoặc @username để thêm..."
+                  onfocus="onClassMemberSearchInput('${track}', '${cls.id}', this)"
+                  oninput="onClassMemberSearchInput('${track}', '${cls.id}', this)"
+                  onblur="closeClassMemberSearch('${cls.id}')" />
+                <div class="cls-search-results" id="cls-res-${cls.id}"></div>
+              </div>
               <button type="button" class="btn btn-danger btn-xs" onclick="deleteClassRoom('${track}', '${cls.id}')" title="Giải tán lớp">
                 <i class="fa-solid fa-trash"></i> Xóa lớp
               </button>
             </div>
           ` : `<span class="muted">Chỉ giáo viên phụ trách / Quản trị được chỉnh sửa</span>`}
         </div>
-        <div style="display:flex;gap:6px;flex-wrap:wrap;">${stuChips || `<span class="muted">Chưa có học sinh trong lớp này.</span>`}</div>
+        <div style="display:flex;gap:6px;flex-wrap:wrap;">${stuChips || `<span class="muted">Chưa có thành viên trong lớp này.</span>`}</div>
       </div>
     `;
   }).join("");
@@ -4460,7 +4573,6 @@ function eraseWholeStrokeAt(x, y, radius) {
   });
   if (removed) {
     redrawMainFromStrokes();
-    wbSaveCurrentPageSnapshot();
   }
 }
 
@@ -4488,7 +4600,6 @@ function eraseDetailSegmentAt(x, y, radius) {
   if (changed) {
     wbState.strokes = nextStrokes;
     redrawMainFromStrokes();
-    wbSaveCurrentPageSnapshot();
   }
 }
 
@@ -4535,6 +4646,7 @@ function initTeacherWhiteboardOnce() {
 
   const onDown = (e) => {
     e.preventDefault();
+    document.querySelectorAll(".scrble-popover.open").forEach(pop => pop.classList.remove("open"));
     const p = getPos(e);
     const size = Number(document.getElementById("wb-size")?.value || 3.8);
 
@@ -4598,9 +4710,23 @@ function initTeacherWhiteboardOnce() {
       const curL = wbState.laserStrokes[wbState.laserStrokes.length - 1];
       if (curL) {
         const lastLP = curL[curL.length - 1];
-        if (lastLP && Math.hypot(p.x - lastLP.x, p.y - lastLP.y) < 1.2) return;
+        if (lastLP && Math.hypot(p.x - lastLP.x, p.y - lastLP.y) < 1.5) return;
         curL.push(p);
-        renderLaserOverlay();
+        const lctx = wbState.laserCtx;
+        const idx = curL.length - 1;
+        lctx.save();
+        lctx.lineCap = "round";
+        lctx.lineJoin = "round";
+        lctx.strokeStyle = "#ef4444";
+        lctx.shadowColor = "#ff1e42";
+        lctx.shadowBlur = 10;
+        lctx.lineWidth = 5.5;
+        drawSmoothQuadratic(lctx, curL, idx);
+        lctx.shadowBlur = 2;
+        lctx.strokeStyle = "#fff1f2";
+        lctx.lineWidth = 2;
+        drawSmoothQuadratic(lctx, curL, idx);
+        lctx.restore();
       }
       return;
     }
@@ -4646,8 +4772,8 @@ function initTeacherWhiteboardOnce() {
       renderLaserOverlay();
       drawMathShape(wbState.mainCtx, sh.shape, sh.x1, sh.y1, sh.x2, sh.y2, sh.color, sh.size);
       wbSaveCurrentPageSnapshot();
-    } else if (["calligraphy", "pen", "brush", "fountain", "marker", "highlighter"].includes(wbState.tool)) {
-      wbSaveCurrentPageSnapshot();
+    } else if (["calligraphy", "pen", "brush", "fountain", "marker", "highlighter", "eraser-stroke", "eraser-detail"].includes(wbState.tool)) {
+      wbSaveCurrentPageSnapshot(false);
     }
     wbState.points = [];
   };
@@ -4777,26 +4903,57 @@ function wbInitPagesForCurrentSet() {
   wbUpdatePageLabel();
 }
 
-function wbSaveCurrentPageSnapshot() {
+let wbThumbTimer = null;
+function buildSmallWbThumbUrl() {
+  if (!wbState.ready) return "";
+  const tc = document.createElement("canvas");
+  tc.width = 160;
+  tc.height = 226;
+  const tctx = tc.getContext("2d");
+  tctx.fillStyle = "#ffffff";
+  tctx.fillRect(0, 0, 160, 226);
+  tctx.drawImage(wbState.mainCanvas, 0, 0, 160, 226);
+  return tc.toDataURL("image/jpeg", 0.65);
+}
+
+function wbSaveCurrentPageSnapshot(syncFullDataUrl = true) {
   if (!wbState.ready) return;
   const existing = wbState.pages[wbState.pageIdx] || {};
   const curQ = (wbState.mode === "practice" && state.pracSession.active) ? state.pracSession.questions[state.pracSession.idx] : null;
   const autoLabel = wbState.mode === "practice"
     ? (getCurrentPracticeQLabel() || existing.qLabel || `Trang ${wbState.pageIdx + 1}`)
     : `Trang ${wbState.pageIdx + 1}`;
-  wbState.pages[wbState.pageIdx] = {
+
+  const pageObj = {
     strokes: [...wbState.strokes],
-    dataUrl: wbState.mainCanvas.toDataURL(),
+    dataUrl: syncFullDataUrl ? wbState.mainCanvas.toDataURL() : (existing.dataUrl || ""),
+    thumbUrl: existing.thumbUrl || "",
     qId: curQ ? curQ.id : (existing.qId || ""),
     qLabel: wbState.strokes.length ? autoLabel : (existing.qLabel || "")
   };
+  wbState.pages[wbState.pageIdx] = pageObj;
+
   if (wbState.mode === "teaching") {
     wbState.teachingPages = wbState.pages;
   } else {
     wbState.practicePages = wbState.pages;
     if (curQ) state.pracSession.boardSnapshots[curQ.id] = wbState.pages;
   }
-  renderWbPagesSidebar();
+
+  if (syncFullDataUrl) {
+    pageObj.thumbUrl = buildSmallWbThumbUrl();
+    renderWbPagesSidebar();
+  } else {
+    clearTimeout(wbThumbTimer);
+    wbThumbTimer = setTimeout(() => {
+      if (!wbState.ready) return;
+      const curPg = wbState.pages[wbState.pageIdx];
+      if (curPg) {
+        curPg.thumbUrl = buildSmallWbThumbUrl();
+        renderWbPagesSidebar();
+      }
+    }, 220);
+  }
 }
 
 function wbLoadPage(idx) {
@@ -4847,8 +5004,9 @@ function renderWbPagesSidebar() {
   if (!listEl || !wbState.ready) return;
   listEl.innerHTML = wbState.pages.map((pg, idx) => {
     const isAct = idx === wbState.pageIdx;
-    const preview = pg && pg.dataUrl
-      ? `<img src="${pg.dataUrl}" alt="Trang ${idx + 1}" />`
+    const thumbSrc = pg && (pg.thumbUrl || pg.dataUrl);
+    const preview = thumbSrc
+      ? `<img src="${thumbSrc}" alt="Trang ${idx + 1}" />`
       : `<div style="width:100%;height:100%;background:#fff;"></div>`;
     return `
       <div class="wb-thumb-item ${isAct ? "active" : ""}" onclick="wbSelectPageFromSidebar(${idx})">
