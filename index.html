@@ -1,0 +1,1096 @@
+<!DOCTYPE html>
+<html lang="vi" data-theme="light" data-accent="indigo" data-bg="grid">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Origin Math</title>
+  <link id="dynamic-favicon" rel="icon" type="image/png" href="logo.png?v=31" />
+  <link rel="manifest" href="manifest.json?v=31" />
+  <meta id="dynamic-theme-color" name="theme-color" content="#4f46e5" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="Origin Math" />
+  <link id="dynamic-apple-icon" rel="apple-touch-icon" href="logo.png?v=31" />
+
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;500;600;700;800&family=JetBrains+Mono:wght@500;700;800&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.2/css/all.min.css" />
+
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css" />
+  <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+  <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
+
+  <script src="https://cdn.jsdelivr.net/npm/jszip@3.10.1/dist/jszip.min.js"></script>
+  <script src="https://unpkg.com/docx@8.5.0/build/index.umd.js"></script>
+
+  <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-app-compat.js"></script>
+  <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-auth-compat.js"></script>
+  <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore-compat.js"></script>
+
+  <link rel="stylesheet" href="styles.css?v=31" />
+</head>
+<body>
+  <div id="custom-bg-layer"></div>
+  <div id="bg-marquee-layer" aria-hidden="true"></div>
+  <canvas id="holiday-fx-canvas" aria-hidden="true"></canvas>
+
+  <div class="app-shell">
+    <aside class="sidebar glass" id="sidebar">
+      <div class="brand">
+        <div class="brand-svg-logo" title="Origin Math">
+          <svg viewBox="0 0 64 64" fill="none" xmlns="http://www.w3.org/2000/svg">
+            <defs>
+              <linearGradient id="omBgGrad" x1="4" y1="2" x2="60" y2="62" gradientUnits="userSpaceOnUse">
+                <stop offset="0%" stop-color="var(--primary)" />
+                <stop offset="55%" stop-color="var(--primary-hover)" />
+                <stop offset="100%" stop-color="#0ea5e9" />
+              </linearGradient>
+              <linearGradient id="omIntGrad" x1="44" y1="8" x2="20" y2="56" gradientUnits="userSpaceOnUse">
+                <stop offset="0%" stop-color="#ffffff" />
+                <stop offset="65%" stop-color="#e0f2fe" />
+                <stop offset="100%" stop-color="#ffffff" />
+              </linearGradient>
+            </defs>
+            <rect x="2" y="2" width="60" height="60" rx="17" fill="url(#omBgGrad)" />
+            <path d="M44.5 13.8 C42.8 10.6 38.8 9.6 35.6 11.4 C32.3 13.2 31.1 17.5 30.2 24.4 L27.6 42.6 C26.9 47.6 25.9 50.8 23.6 51.8 C22.1 52.5 20.6 51.9 20.1 50.8"
+                  stroke="url(#omIntGrad)" stroke-width="4.9" stroke-linecap="round" fill="none" />
+            <circle cx="44.3" cy="14.2" r="3.4" fill="#ffffff" />
+            <circle cx="19.7" cy="49.8" r="3.4" fill="#ffffff" />
+          </svg>
+        </div>
+        <div class="brand-text">
+          <div class="brand-name">Origin Math</div>
+        </div>
+        <button class="icon-btn collapse-btn" id="sidebar-collapse-btn" onclick="toggleSidebarCollapse()" title="Thu gọn thanh bên">
+          <i class="fa-solid fa-angles-left"></i>
+        </button>
+      </div>
+
+      <nav class="nav-menu">
+        <button class="nav-item active" data-view="dashboard" onclick="switchView('dashboard')">
+          <i class="fa-solid fa-chart-pie"></i><span class="nav-label">Tổng quan</span>
+        </button>
+        <button class="nav-item" data-view="practice" onclick="switchView('practice')">
+          <i class="fa-solid fa-compass-drafting"></i><span class="nav-label">Luyện đề</span>
+        </button>
+        <button class="nav-item" data-view="exams" onclick="switchView('exams')">
+          <i class="fa-solid fa-shield-halved"></i><span class="nav-label">Khảo thí</span>
+        </button>
+        <button class="nav-item" data-view="history" onclick="switchView('history')">
+          <i class="fa-solid fa-trophy"></i><span class="nav-label">Lịch sử & Xếp hạng</span>
+        </button>
+        <button class="nav-item staff-only" data-view="studio" onclick="switchView('studio')" style="display:none;">
+          <i class="fa-solid fa-chalkboard-user"></i><span class="nav-label">Quản lý & Ra đề</span>
+        </button>
+      </nav>
+    </aside>
+
+    <div class="main-wrap">
+      <div id="holiday-banner" class="holiday-banner" style="display:none;">
+        <div class="holiday-banner-inner">
+          <span id="holiday-banner-icon" class="holiday-icon"></span>
+          <div class="holiday-banner-text">
+            <strong id="holiday-banner-title"></strong>
+            <span id="holiday-banner-sub"></span>
+          </div>
+          <span class="holiday-clock" id="holiday-realtime-clock"></span>
+        </div>
+      </div>
+
+      <header class="topbar glass">
+        <div class="topbar-left">
+          <button class="icon-btn mobile-only" onclick="toggleMobileSidebar()"><i class="fa-solid fa-bars"></i></button>
+          <div class="search-box">
+            <i class="fa-solid fa-magnifying-glass"></i>
+            <input type="text" id="global-search" placeholder="Tìm đề, mã phòng..." oninput="handleGlobalSearch(this.value)" />
+          </div>
+        </div>
+        <div class="topbar-right">
+          <span class="sync-pill" id="sync-status-pill" style="display:none;cursor:pointer;" onclick="forceCloudSyncNow(true)" title="Bấm để đồng bộ lại dữ liệu Cloud ngay (Chỉ Quản trị viên thấy)">
+            <span class="sync-dot" id="sync-status-dot"></span>
+            <span id="sync-status-text">Local</span>
+          </span>
+          <button class="btn btn-ghost btn-xs install-app-btn" id="btn-install-app" onclick="handleInstallAppClick()" title="Cài đặt Origin Math như ứng dụng trên điện thoại / máy tính">
+            <i class="fa-solid fa-mobile-screen-button"></i> <span class="install-btn-label">Tải App</span>
+          </button>
+          <div class="notif-menu-wrap" id="notif-menu-wrap">
+            <button class="icon-btn notif-bell-btn" id="btn-notif-bell" onclick="toggleNotifDropdown(event)" title="Thông báo">
+              <i class="fa-solid fa-bell"></i>
+              <span class="notif-badge" id="notif-badge" style="display:none;">0</span>
+            </button>
+            <div class="notif-dropdown glass" id="notif-dropdown" onclick="event.stopPropagation()">
+              <div class="notif-dd-head">
+                <strong><i class="fa-solid fa-bell"></i> Thông báo</strong>
+                <button type="button" class="btn btn-ghost btn-xs" onclick="markAllNotificationsRead()">Đánh dấu đã đọc hết</button>
+              </div>
+              <div id="notif-pending-box"></div>
+              <div id="notif-list-body" class="notif-list-body"></div>
+            </div>
+          </div>
+          <button class="icon-btn" id="theme-toggle-btn" onclick="toggleDarkMode()" title="Giao diện Sáng/Tối"><i class="fa-solid fa-moon"></i></button>
+          <button class="icon-btn" onclick="toggleThemeDrawer()" title="Cá nhân hóa"><i class="fa-solid fa-palette"></i></button>
+
+          <div class="user-menu-wrap" id="user-menu-wrap">
+            <button class="btn btn-primary btn-sm user-pill-btn" id="btn-auth-top" onclick="handleTopAuthClick(event)">
+              <i class="fa-solid fa-user"></i> <span>Đăng nhập</span>
+            </button>
+            <div class="user-dropdown glass" id="user-dropdown">
+              <div class="dropdown-header">
+                <img id="dd-avatar" class="dd-avatar" alt="Avatar" />
+                <div>
+                  <div class="dd-name" id="dd-name"></div>
+                  <div class="dd-role" id="dd-role"></div>
+                </div>
+              </div>
+              <button class="dropdown-item" onclick="openProfileView()">
+                <i class="fa-solid fa-id-card"></i> Hồ sơ cá nhân
+              </button>
+              <button class="dropdown-item danger" onclick="handleLogout()">
+                <i class="fa-solid fa-right-from-bracket"></i> Đăng xuất
+              </button>
+            </div>
+          </div>
+        </div>
+      </header>
+
+      <!-- VIEW 1: TỔNG QUAN -->
+      <main class="view active" id="view-dashboard">
+        <section class="hero-card glass">
+          <div class="hero-content">
+            <span class="chip chip-primary"><i class="fa-solid fa-square-root-variable"></i> ORIGIN MATH</span>
+            <h1>Luyện đề & Khảo thí Toán THPT • Luyện thi môn toán</h1>
+            <div class="quick-join-bar">
+              <input type="text" id="quick-room-code" placeholder="Nhập mã phòng..." onkeydown="if(event.key==='Enter') joinByRoomCode()" />
+              <button class="btn btn-primary" onclick="joinByRoomCode()">
+                <i class="fa-solid fa-door-open"></i> Vào phòng
+              </button>
+            </div>
+          </div>
+          <div class="hero-stats-grid">
+            <div class="stat-box">
+              <div class="stat-icon c-indigo"><i class="fa-solid fa-file-signature"></i></div>
+              <div>
+                <div class="stat-val" id="stat-exams-done">0</div>
+                <div class="stat-lbl">Đã làm</div>
+              </div>
+            </div>
+            <div class="stat-box">
+              <div class="stat-icon c-emerald"><i class="fa-solid fa-bullseye"></i></div>
+              <div>
+                <div class="stat-val" id="stat-avg-score">0.0</div>
+                <div class="stat-lbl">Trung bình</div>
+              </div>
+            </div>
+            <div class="stat-box">
+              <div class="stat-icon c-amber"><i class="fa-solid fa-trophy"></i></div>
+              <div>
+                <div class="stat-val" id="stat-best-score">0.0</div>
+                <div class="stat-lbl">Cao nhất</div>
+              </div>
+            </div>
+            <div class="stat-box">
+              <div class="stat-icon c-sky"><i class="fa-solid fa-layer-group"></i></div>
+              <div>
+                <div class="stat-val" id="stat-total-sets">0</div>
+                <div class="stat-lbl">Bộ đề</div>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <section class="section-header">
+          <h2><i class="fa-solid fa-bolt"></i> Đề thi & Luyện đề</h2>
+        </section>
+        <div class="cards-grid" id="dashboard-exams-list"></div>
+
+        <section class="section-header">
+          <h2><i class="fa-solid fa-layer-group"></i> Chương trình Toán THPT</h2>
+        </section>
+        <div class="grade-grid">
+          <div class="grade-card glass" onclick="openGradeFilter('10')">
+            <div class="grade-badge">Khối 10</div>
+            <h3>Toán 10</h3>
+            <p>Mệnh đề, Hàm số bậc hai, Hệ thức lượng, Vectơ & Tổ hợp.</p>
+          </div>
+          <div class="grade-card glass" onclick="openGradeFilter('11')">
+            <div class="grade-badge">Khối 11</div>
+            <h3>Toán 11</h3>
+            <p>Lượng giác, Dãy số, Giới hạn, Đạo hàm & Quan hệ vuông góc.</p>
+          </div>
+          <div class="grade-card glass" onclick="openGradeFilter('12')">
+            <div class="grade-badge">Khối 12</div>
+            <h3>Toán 12</h3>
+            <p>Khảo sát hàm số, Nguyên hàm - Tích phân, Oxyz & Xác suất.</p>
+          </div>
+          <div class="grade-card glass" onclick="openGradeFilter('THPTQG')">
+            <div class="grade-badge badge-thptqg"><i class="fa-solid fa-graduation-cap"></i> THPTQG</div>
+            <h3>Ôn thi THPTQG</h3>
+            <p>Tổng ôn & luyện đề chuẩn cấu trúc.</p>
+          </div>
+          <div class="grade-card glass" onclick="openGradeFilter('HSG')">
+            <div class="grade-badge badge-hsg"><i class="fa-solid fa-award"></i> Đội tuyển Tỉnh</div>
+            <h3>HSG Toán THPT</h3>
+            <p>Chuyên đề bồi dưỡng học sinh giỏi cấp tỉnh.</p>
+          </div>
+        </div>
+      </main>
+
+      <!-- VIEW 2: LUYỆN ĐỀ -->
+      <main class="view" id="view-practice">
+        <div class="view-head">
+          <h2><i class="fa-solid fa-compass-drafting"></i> Luyện đề</h2>
+          <div class="filter-pills" id="practice-grade-pills">
+            <button class="pill active" data-g="ALL" onclick="renderPracticeCatalog('ALL', this)">Tất cả</button>
+            <button class="pill" data-g="10" onclick="renderPracticeCatalog('10', this)">Khối 10</button>
+            <button class="pill" data-g="11" onclick="renderPracticeCatalog('11', this)">Khối 11</button>
+            <button class="pill" data-g="12" onclick="renderPracticeCatalog('12', this)">Khối 12</button>
+            <button class="pill" data-g="THPTQG" onclick="renderPracticeCatalog('THPTQG', this)">THPTQG</button>
+            <button class="pill" data-g="HSG" onclick="renderPracticeCatalog('HSG', this)">HSG Tỉnh</button>
+          </div>
+        </div>
+        <div class="cards-grid" id="practice-catalog-list"></div>
+      </main>
+
+      <!-- VIEW 3: KHẢO THÍ -->
+      <main class="view" id="view-exams">
+        <div class="view-head">
+          <h2><i class="fa-solid fa-shield-halved"></i> Khảo thí</h2>
+          <div class="filter-pills" id="exam-grade-pills">
+            <button class="pill active" data-g="ALL" onclick="renderExamCatalog('ALL', this)">Tất cả</button>
+            <button class="pill" data-g="10" onclick="renderExamCatalog('10', this)">Khối 10</button>
+            <button class="pill" data-g="11" onclick="renderExamCatalog('11', this)">Khối 11</button>
+            <button class="pill" data-g="12" onclick="renderExamCatalog('12', this)">Khối 12</button>
+            <button class="pill" data-g="THPTQG" onclick="renderExamCatalog('THPTQG', this)">THPTQG</button>
+            <button class="pill" data-g="HSG" onclick="renderExamCatalog('HSG', this)">HSG Tỉnh</button>
+          </div>
+        </div>
+        <div class="cards-grid" id="exam-catalog-list"></div>
+      </main>
+
+      <!-- VIEW 4: LỊCH SỬ & XẾP HẠNG -->
+      <main class="view" id="view-history">
+        <div class="two-col-grid history-responsive-grid">
+          <section class="panel glass" style="min-width:0;overflow:hidden;">
+            <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;">
+              <h3><i class="fa-solid fa-clock-rotate-left"></i> Lịch sử làm bài</h3>
+              <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;">
+                <select id="hist-student-filter" class="input-sm staff-only" style="display:none;" onchange="renderHistory()">
+                  <option value="ALL">Tất cả học sinh</option>
+                </select>
+                <button type="button" class="btn btn-danger btn-xs admin-only" style="display:none;" onclick="adminClearAllSubmissions()">
+                  <i class="fa-solid fa-trash"></i> Xóa tất cả lịch sử
+                </button>
+              </div>
+            </div>
+            <div class="table-wrap">
+              <table class="data-table">
+                <thead>
+                  <tr>
+                    <th>Đề / Học sinh</th>
+                    <th>Loại</th>
+                    <th>Điểm</th>
+                    <th>Thao tác</th>
+                  </tr>
+                </thead>
+                <tbody id="history-tbody"></tbody>
+              </table>
+            </div>
+          </section>
+          <section class="panel glass" style="min-width:0;overflow:hidden;">
+            <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;">
+              <h3><i class="fa-solid fa-ranking-star"></i> Bảng xếp hạng khảo thí</h3>
+              <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;">
+                <select id="lb-exam-filter" class="input-sm" onchange="renderHistory()">
+                  <option value="ALL">Tất cả kỳ khảo thí</option>
+                </select>
+                <button type="button" class="btn btn-danger btn-xs admin-only" style="display:none;" onclick="adminClearExamLeaderboard()">
+                  <i class="fa-solid fa-broom"></i> Xóa BXH
+                </button>
+              </div>
+            </div>
+            <div id="leaderboard-list" class="leaderboard-list"></div>
+          </section>
+        </div>
+      </main>
+
+      <!-- VIEW 5: HỒ SƠ CÁ NHÂN -->
+      <main class="view" id="view-profile">
+        <div class="profile-layout">
+          <section class="panel glass profile-card">
+            <div class="profile-avatar-wrap">
+              <img id="profile-avatar-preview" class="profile-avatar-lg" alt="Avatar" />
+              <button class="btn btn-primary btn-sm" onclick="document.getElementById('profile-avatar-input').click()">
+                <i class="fa-solid fa-camera"></i> Đổi ảnh đại diện
+              </button>
+              <input type="file" id="profile-avatar-input" accept="image/*" hidden onchange="handleAvatarUpload(event)" />
+            </div>
+            <h3 id="profile-display-name" style="margin-top:10px;"></h3>
+            <span class="chip chip-primary" id="profile-role-badge"></span>
+            <div id="profile-permissions-badges" style="display:flex;gap:6px;flex-wrap:wrap;justify-content:center;margin-top:10px;"></div>
+          </section>
+
+          <section class="panel glass">
+            <h3><i class="fa-solid fa-user-pen"></i> Cập nhật thông tin cá nhân</h3>
+            <form id="profile-form" onsubmit="saveProfileChanges(event)" style="margin-top:14px;">
+              <div class="form-grid">
+                <div class="field">
+                  <label>Họ và tên</label>
+                  <input type="text" id="prof-name" required />
+                </div>
+                <div class="field">
+                  <label>Tên người dùng</label>
+                  <input type="text" id="prof-username" required oninput="validateUsernameField(this, 'prof-user-hint')" />
+                  <small id="prof-user-hint" class="field-hint"></small>
+                </div>
+                <div class="field" id="prof-grade-field">
+                  <label>Lớp hiện tại</label>
+                  <select id="prof-grade">
+                    <option value="10">Lớp 10</option>
+                    <option value="11">Lớp 11</option>
+                    <option value="12">Lớp 12</option>
+                  </select>
+                </div>
+                <div class="field">
+                  <label>Giới tính</label>
+                  <select id="prof-gender">
+                    <option value="Nam">Nam</option>
+                    <option value="Nữ">Nữ</option>
+                  </select>
+                </div>
+                <div class="field">
+                  <label>Ngày sinh</label>
+                  <input type="date" id="prof-dob" />
+                </div>
+                <div class="field">
+                  <label>Mật khẩu mới</label>
+                  <input type="password" id="prof-newpass" placeholder="••••••••" />
+                </div>
+              </div>
+              <button type="submit" class="btn btn-primary">
+                <i class="fa-solid fa-floppy-disk"></i> Lưu thay đổi
+              </button>
+            </form>
+          </section>
+        </div>
+      </main>
+
+      <!-- VIEW 6: KHU VỰC GIÁO VIÊN & QUẢN TRỊ -->
+      <main class="view" id="view-studio">
+        <div class="view-head">
+          <h2><i class="fa-solid fa-chalkboard-user"></i> Quản lý & Ra đề</h2>
+          <div class="filter-pills">
+            <button class="pill active" onclick="switchStudioTab('create', this)"><i class="fa-solid fa-file-circle-plus"></i> Tạo đề</button>
+            <button class="pill" onclick="switchStudioTab('manage', this)"><i class="fa-solid fa-folder-tree"></i> Quản lý đề</button>
+            <button class="pill" onclick="switchStudioTab('accounts', this)"><i class="fa-solid fa-users"></i> Tài khoản & Lớp</button>
+            <button class="pill" onclick="switchStudioTab('monitor', this)"><i class="fa-solid fa-eye"></i> Giám sát</button>
+            <button class="pill" onclick="switchStudioTab('notify', this)"><i class="fa-solid fa-bullhorn"></i> Thông báo</button>
+          </div>
+        </div>
+
+        <!-- TAB 1: TẠO ĐỀ -->
+        <div class="studio-tab active" id="studio-tab-create">
+          <div class="panel glass">
+            <div class="word-header">
+              <h3>Thiết lập đề thi / Luyện đề</h3>
+              <button type="button" class="btn btn-ghost btn-sm" onclick="downloadColorWordTemplate(false)">
+                <i class="fa-solid fa-download"></i> Mẫu Word (.docx)
+              </button>
+            </div>
+
+            <div class="form-grid">
+              <div class="field">
+                <label>Tên đề</label>
+                <input type="text" id="st-title" placeholder="Nhập tên đề..." />
+              </div>
+              <div class="field">
+                <label>Mã phòng</label>
+                <input type="text" id="st-code" placeholder="VD: KTGK12" />
+              </div>
+              <div class="field">
+                <label>Loại hình</label>
+                <select id="st-mode" onchange="onStudioModeChange()">
+                  <option value="practice">Luyện đề</option>
+                  <option value="exam">Khảo thí</option>
+                </select>
+              </div>
+              <div class="field">
+                <label>Khối / Chương trình</label>
+                <select id="st-grade">
+                  <option value="10">Khối 10</option>
+                  <option value="11">Khối 11</option>
+                  <option value="12" selected>Khối 12</option>
+                  <option value="THPTQG">Ôn THPTQG</option>
+                  <option value="HSG">Ôn HSG Tỉnh</option>
+                </select>
+              </div>
+              <div class="field">
+                <label>Thời gian (phút)</label>
+                <input type="number" id="st-duration" value="90" min="5" max="240" />
+              </div>
+              <div class="field">
+                <label>Giới hạn vi phạm (Khảo thí)</label>
+                <input type="number" id="st-maxviol" value="3" min="1" max="10" />
+              </div>
+              <div class="field">
+                <label>Quyền truy cập</label>
+                <select id="st-access-mode" onchange="toggleStudioWhitelistBox()">
+                  <option value="grade">Theo Khối / Quyền đã duyệt</option>
+                  <option value="whitelist">Chỉ học sinh được chọn</option>
+                </select>
+              </div>
+            </div>
+
+            <div class="form-grid" id="st-exam-schedule-opts" style="display:none;margin-bottom:10px;">
+              <div class="field" style="margin-bottom:0;">
+                <label><i class="fa-regular fa-calendar-check"></i> Thời gian MỞ phòng khảo thí (tùy chọn)</label>
+                <input type="datetime-local" id="st-open-at" step="1" />
+              </div>
+              <div class="field" style="margin-bottom:0;">
+                <label><i class="fa-regular fa-calendar-xmark"></i> Thời gian ĐÓNG phòng khảo thí (tùy chọn)</label>
+                <input type="datetime-local" id="st-close-at" step="1" />
+              </div>
+            </div>
+
+            <div class="field" style="margin-bottom:10px;">
+              <label>Gán lớp học cụ thể cho đề này (tùy chọn)</label>
+              <select id="st-target-class">
+                <option value="ALL">Tất cả học sinh thuộc Khối / Chương trình đã chọn</option>
+              </select>
+            </div>
+
+            <div id="st-whitelist-box" class="scoring-box" style="display:none; margin-bottom:12px;">
+              <strong>Chọn học sinh được vào phòng</strong>
+              <input type="text" id="st-whitelist-input" class="input-sm" style="width:100%;margin:8px 0;" placeholder="Tên đăng nhập cách nhau dấu phẩy..." />
+              <div id="st-student-picker" class="student-picker-grid"></div>
+            </div>
+
+            <div class="scoring-box">
+              <strong><i class="fa-solid fa-calculator"></i> Thang điểm</strong>
+              <div class="form-grid" style="margin-top:8px; margin-bottom:0;">
+                <div class="field">
+                  <label>Phần I (TN 4 PA)</label>
+                  <input type="number" id="st-p1-pts" step="0.05" value="0.25" />
+                </div>
+                <div class="field">
+                  <label>Phần II (Đúng/Sai)</label>
+                  <input type="number" id="st-p2-pts" step="0.1" value="1.0" />
+                </div>
+                <div class="field">
+                  <label>Phần III (Trả lời ngắn)</label>
+                  <input type="number" id="st-p3-pts" step="0.05" value="0.5" />
+                </div>
+                <div class="field">
+                  <label>Quy đổi thang điểm</label>
+                  <select id="st-scale-mode">
+                    <option value="raw">Cộng trực tiếp</option>
+                    <option value="scale10">Quy đổi thang 10</option>
+                  </select>
+                </div>
+              </div>
+            </div>
+
+            <!-- KHU VỰC TẢI FILE WORD (.DOCX) GỌN GÀNG -->
+            <div class="dropzone" id="word-dropzone" onclick="document.getElementById('word-file-input').click()">
+              <i class="fa-solid fa-file-word"></i>
+              <strong>Tải lên file Word (.docx)</strong>
+              <input type="file" id="word-file-input" accept=".docx" hidden onchange="handleWordUpload(event)" />
+            </div>
+
+            <!-- DANH SÁCH CÂU HỎI ĐÃ TẠO / NHẬN DIỆN -->
+            <div id="word-preview-area" style="display:none; margin-top:16px;">
+              <div class="section-header" style="margin-top:0;">
+                <h3 id="word-preview-summary">Danh sách câu hỏi của đề</h3>
+                <div style="display:flex;gap:8px;flex-wrap:wrap;">
+                  
+                  
+                  
+                  <button type="button" class="btn btn-primary" onclick="publishParsedExam()">
+                    <i class="fa-solid fa-rocket"></i> Xuất bản đề
+                  </button>
+                </div>
+              </div>
+              <div id="word-preview-list" class="preview-list"></div>
+              <div id="word-essay-preview-box" style="display:none;margin-top:12px;" class="scoring-box">
+                <strong><i class="fa-solid fa-pen-fancy"></i> Phần Tự luận</strong>
+                <div id="word-essay-live-preview" class="q-content" style="margin-top:8px;padding:10px;background:var(--surface-solid);border-radius:10px;"></div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- TAB 2: QUẢN LÝ ĐỀ -->
+        <div class="studio-tab" id="studio-tab-manage">
+          <div class="panel glass">
+            <h3><i class="fa-solid fa-folder-tree"></i> Danh sách đề</h3>
+            <div class="table-wrap">
+              <table class="data-table">
+                <thead>
+                  <tr>
+                    <th>Mã / Tên đề</th>
+                    <th>Khối</th>
+                    <th>Loại</th>
+                    <th>Trạng thái / Đáp án</th>
+                    <th>Thao tác</th>
+                  </tr>
+                </thead>
+                <tbody id="manage-sets-tbody"></tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+
+        <!-- TAB 3: TÀI KHOẢN & PHÂN LỚP (10, 11, 12, THPTQG, HSG) -->
+        <div class="studio-tab" id="studio-tab-accounts">
+          <div class="panel glass admin-only" id="admin-system-reset-box" style="display:none;border:1.5px solid var(--danger);">
+            <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;">
+              <div>
+                <h3 style="color:var(--danger);"><i class="fa-solid fa-triangle-exclamation"></i> Quản trị tối cao & Làm mới hệ thống</h3>
+                <p class="muted" style="margin-top:4px;">Xóa sạch toàn bộ dữ liệu bộ nhớ đệm, tài khoản thử nghiệm cũ, lịch sử thi và đưa website về trạng thái ban đầu 100%.</p>
+              </div>
+              <button type="button" class="btn btn-danger" onclick="adminFullSystemReset()">
+                <i class="fa-solid fa-rotate"></i> RESET TOÀN BỘ WEB BẮT ĐẦU LẠI TỪ ĐẦU 100%
+              </button>
+            </div>
+          </div>
+
+          <div class="panel glass admin-only" id="admin-create-teacher-box" style="display:none;">
+            <h3><i class="fa-solid fa-user-plus"></i> Tạo tài khoản Giáo viên & Phân hạng mục</h3>
+            <form onsubmit="createTeacherAccount(event)" style="margin-top:12px;">
+              <div class="form-grid">
+                <div class="field">
+                  <label>Họ và tên</label>
+                  <input type="text" id="t-name" required placeholder="Nhập họ tên giáo viên..." />
+                </div>
+                <div class="field">
+                  <label>Tên người dùng</label>
+                  <input type="text" id="t-username" required placeholder="Nhập tên đăng nhập..." oninput="validateUsernameField(this, 't-user-hint')" />
+                  <small id="t-user-hint" class="field-hint"></small>
+                </div>
+                <div class="field">
+                  <label>Giới tính</label>
+                  <select id="t-gender">
+                    <option value="Nam">Nam</option>
+                    <option value="Nữ">Nữ</option>
+                  </select>
+                </div>
+                <div class="field">
+                  <label>Mật khẩu</label>
+                  <input type="password" id="t-pass" required placeholder="••••••••" />
+                </div>
+              </div>
+              <div class="field">
+                <label>Hạng mục giáo viên phụ trách</label>
+                <div style="display:flex;gap:10px;flex-wrap:wrap;margin-top:4px;">
+                  <label class="stu-pick-chip"><input type="checkbox" class="t-track-chk" value="10" checked /><span>Khối 10</span></label>
+                  <label class="stu-pick-chip"><input type="checkbox" class="t-track-chk" value="11" checked /><span>Khối 11</span></label>
+                  <label class="stu-pick-chip"><input type="checkbox" class="t-track-chk" value="12" checked /><span>Khối 12</span></label>
+                  <label class="stu-pick-chip"><input type="checkbox" class="t-track-chk" value="THPTQG" checked /><span>THPTQG</span></label>
+                  <label class="stu-pick-chip"><input type="checkbox" class="t-track-chk" value="HSG" checked /><span>HSG Tỉnh</span></label>
+                </div>
+              </div>
+              <div class="field">
+                <label>Phân công các lớp phụ trách (có thể chọn nhiều lớp)</label>
+                <div id="t-classes-picker" class="student-picker-grid"></div>
+              </div>
+              <button type="submit" class="btn btn-primary btn-sm">
+                <i class="fa-solid fa-key"></i> Cấp tài khoản Giáo viên
+              </button>
+            </form>
+          </div>
+
+          <div class="panel glass admin-only" id="admin-create-student-box" style="display:none;">
+            <h3><i class="fa-solid fa-user-graduate"></i> Cấp tài khoản Học sinh</h3>
+            <form onsubmit="createStudentAccount(event)" style="margin-top:12px;">
+              <div class="form-grid">
+                <div class="field">
+                  <label>Họ và tên học sinh</label>
+                  <input type="text" id="s-name" required placeholder="Nhập họ tên học sinh..." />
+                </div>
+                <div class="field">
+                  <label>Tên người dùng</label>
+                  <input type="text" id="s-username" required placeholder="VD: hs_nguyenvana" oninput="validateUsernameField(this, 's-user-hint')" />
+                  <small id="s-user-hint" class="field-hint"></small>
+                </div>
+                <div class="field">
+                  <label>Lớp</label>
+                  <select id="s-grade">
+                    <option value="10">Lớp 10</option>
+                    <option value="11">Lớp 11</option>
+                    <option value="12" selected>Lớp 12</option>
+                  </select>
+                </div>
+                <div class="field">
+                  <label>Giới tính</label>
+                  <select id="s-gender">
+                    <option value="Nam">Nam</option>
+                    <option value="Nữ">Nữ</option>
+                  </select>
+                </div>
+                <div class="field">
+                  <label>Mật khẩu</label>
+                  <input type="password" id="s-pass" required placeholder="Tối thiểu 6 ký tự..." />
+                </div>
+              </div>
+              <button type="submit" class="btn btn-success btn-sm">
+                <i class="fa-solid fa-user-plus"></i> Cấp tài khoản Học sinh
+              </button>
+            </form>
+          </div>
+
+          <!-- TẠO & QUẢN LÝ LỚP HỌC THEO HẠNG MỤC (10, 11, 12, THPTQG, HSG) -->
+          <div class="panel glass">
+            <h3><i class="fa-solid fa-school"></i> Quản lý lớp học theo hạng mục</h3>
+            <div class="form-grid" style="margin-top:10px;">
+              <div class="field">
+                <label>Hạng mục</label>
+                <select id="cls-track-select" onchange="renderClassManagerUI()">
+                  <option value="10">Khối 10</option>
+                  <option value="11">Khối 11</option>
+                  <option value="12" selected>Khối 12</option>
+                  <option value="THPTQG">Ôn THPTQG</option>
+                  <option value="HSG">Ôn HSG Tỉnh</option>
+                </select>
+              </div>
+              <div class="field">
+                <label>Tên lớp mới</label>
+                <input type="text" id="cls-new-name" placeholder="VD: 12A1, 10T1, Đội tuyển..." onkeydown="if(event.key==='Enter'){event.preventDefault();createClassRoom();}" />
+              </div>
+              <div class="field" style="justify-content:flex-end;">
+                <label>&nbsp;</label>
+                <button type="button" class="btn btn-primary btn-sm" onclick="createClassRoom()"><i class="fa-solid fa-plus"></i> Tạo lớp</button>
+              </div>
+            </div>
+            <div id="cls-rooms-list" style="display:flex;flex-direction:column;gap:10px;margin-top:8px;"></div>
+          </div>
+
+          <div class="panel glass">
+            <div class="section-header" style="margin-top:0;">
+              <h3><i class="fa-solid fa-users"></i> Danh sách Học sinh & Giáo viên</h3>
+              <div style="display:flex;gap:8px;flex-wrap:wrap;">
+                <select id="account-role-filter" class="input-sm" onchange="renderAccountsTable()">
+                  <option value="ALL">Tất cả thành viên</option>
+                  <option value="student">Học sinh</option>
+                  <option value="teacher">Giáo viên</option>
+                </select>
+                <input type="text" id="account-search" class="input-sm" placeholder="Tìm học sinh, giáo viên..." oninput="renderAccountsTable()" />
+                <button type="button" class="btn btn-primary btn-xs" onclick="forceCloudSyncNow(true)" title="Tải lại danh sách tài khoản mới nhất từ Cloud"><i class="fa-solid fa-rotate"></i> Đồng bộ ngay</button>
+              </div>
+            </div>
+            <div class="table-wrap">
+              <table class="data-table">
+                <thead>
+                  <tr>
+                    <th>Thành viên</th>
+                    <th>Tài khoản</th>
+                    <th>Vai trò</th>
+                    <th>Lớp phân công</th>
+                    <th class="col-center">10</th>
+                    <th class="col-center">11</th>
+                    <th class="col-center">12</th>
+                    <th class="col-center">THPTQG</th>
+                    <th class="col-center">HSG</th>
+                    <th class="admin-only-col">Quản trị</th>
+                  </tr>
+                </thead>
+                <tbody id="accounts-tbody"></tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+
+        <!-- TAB 4: GIÁM SÁT & KẾT QUẢ -->
+        <div class="studio-tab" id="studio-tab-monitor">
+          <div class="panel glass">
+            <div class="section-header" style="margin-top:0;">
+              <h3><i class="fa-solid fa-satellite-dish"></i> Giám sát & Kết quả khảo thí</h3>
+              <div style="display:flex;gap:8px;flex-wrap:wrap;">
+                <select id="mon-exam-filter" class="input-sm" onchange="renderMonitorTable()">
+                  <option value="ALL">Tất cả cuộc thi</option>
+                </select>
+                <button class="btn btn-success btn-sm" onclick="exportResultsCSV()">
+                  <i class="fa-solid fa-file-excel"></i> Xuất CSV
+                </button>
+                <button type="button" class="btn btn-danger btn-sm" onclick="clearMonitorRecords()" title="Xóa dữ liệu giám sát trên hệ thống">
+                  <i class="fa-solid fa-trash"></i> Xóa giám sát
+                </button>
+              </div>
+            </div>
+            <div id="mon-exam-publish-bar" style="display:none;margin-bottom:12px;"></div>
+            <div id="mon-podium-box" style="margin-bottom:12px;"></div>
+            <div class="table-wrap">
+              <table class="data-table">
+                <thead>
+                  <tr>
+                    <th>Học sinh & Lớp</th>
+                    <th>Cuộc thi</th>
+                    <th>Người tổ chức</th>
+                    <th>Điểm</th>
+                    <th>Vi phạm</th>
+                    <th>Trạng thái & Bài làm</th>
+                  </tr>
+                </thead>
+                <tbody id="monitor-tbody"></tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+
+        <!-- TAB 5: PHÁT THÔNG BÁO TÙY CHỈNH -->
+        <div class="studio-tab" id="studio-tab-notify">
+          <div class="panel glass">
+            <h3><i class="fa-solid fa-bullhorn"></i> Phát thông báo đến người học</h3>
+            <form onsubmit="sendCustomNotification(event)" style="margin-top:12px;">
+              <div class="form-grid">
+                <div class="field">
+                  <label>Tiêu đề thông báo</label>
+                  <input type="text" id="notif-send-title" required placeholder="VD: Thông báo lịch thi thử giữa kỳ..." />
+                </div>
+                <div class="field">
+                  <label>Mức độ thông báo</label>
+                  <select id="notif-send-priority">
+                    <option value="normal">Thông báo thường</option>
+                    <option value="important">⚠️ Thông báo quan trọng (Ưu tiên cao)</option>
+                  </select>
+                </div>
+                <div class="field">
+                  <label>Đối tượng nhận</label>
+                  <select id="notif-send-target" onchange="onNotifTargetTypeChange()">
+                    <option value="all">Toàn hệ thống</option>
+                    <option value="class">Theo lớp cụ thể</option>
+                    <option value="grade">Theo Khối / Chương trình</option>
+                  </select>
+                </div>
+                <div class="field" id="notif-send-class-wrap" style="display:none;">
+                  <label>Chọn lớp nhận thông báo</label>
+                  <select id="notif-send-class"></select>
+                </div>
+                <div class="field" id="notif-send-grade-wrap" style="display:none;">
+                  <label>Chọn Khối / Chương trình</label>
+                  <select id="notif-send-grade">
+                    <option value="10">Khối 10</option>
+                    <option value="11">Khối 11</option>
+                    <option value="12">Khối 12</option>
+                    <option value="THPTQG">Ôn THPTQG</option>
+                    <option value="HSG">Ôn HSG Tỉnh</option>
+                  </select>
+                </div>
+              </div>
+              <div class="field">
+                <label>Nội dung thông báo</label>
+                <textarea id="notif-send-msg" rows="3" required placeholder="Nhập nội dung chi tiết thông báo..."></textarea>
+              </div>
+              <button type="submit" class="btn btn-primary btn-sm">
+                <i class="fa-solid fa-paper-plane"></i> Phát thông báo ngay
+              </button>
+            </form>
+          </div>
+
+          <div class="panel glass">
+            <h3><i class="fa-solid fa-list"></i> Thông báo đã phát gần đây</h3>
+            <div id="studio-notifs-list" style="display:flex;flex-direction:column;gap:8px;margin-top:10px;"></div>
+          </div>
+        </div>
+      </main>
+
+    </div>
+  </div>
+
+  <!-- GIAO DIỆN LUYỆN ĐỀ -->
+  <div id="practice-overlay" class="practice-overlay" style="display:none;">
+    <header class="prac-topbar">
+      <div class="prac-title-wrap">
+        <strong id="prac-active-title">Luyện đề</strong>
+        <span class="prac-sub" id="prac-active-sub"></span>
+      </div>
+      <div class="prac-controls">
+        <span class="prac-chip q-cur-time"><i class="fa-solid fa-stopwatch"></i> Câu này: <strong id="prac-q-timer">00:00</strong></span>
+        <span class="prac-chip"><i class="fa-regular fa-clock"></i> Còn lại: <strong id="prac-timer">00:00</strong></span>
+        <span class="prac-chip" id="prac-unlock-chip" style="display:none;" title="Hoàn thành ít nhất 70% số câu hỏi và nộp bài để mở khóa đáp án chi tiết"></span>
+        <button class="btn btn-success btn-sm" id="prac-submit-btn" onclick="submitPracticeSession(false)">
+          <i class="fa-solid fa-paper-plane"></i> Nộp & Chấm
+        </button>
+        <button class="btn btn-warning btn-sm" id="prac-retry-wrong-btn" style="display:none;" onclick="startRetryWrongFromPractice()">
+          <i class="fa-solid fa-wrench"></i> Làm lại câu sai
+        </button>
+        <button class="icon-btn" onclick="adjustExamFont(-1)">A-</button>
+        <button class="icon-btn" onclick="adjustExamFont(1)">A+</button>
+        <button class="btn btn-danger btn-sm" onclick="closePracticeSession()">Thoát</button>
+      </div>
+    </header>
+
+    <div class="prac-strip-bar" id="prac-strip-bar">
+      <button class="btn btn-ghost btn-sm" onclick="stepPracticeQuestion(-1)"><i class="fa-solid fa-chevron-left"></i> Câu trước</button>
+      <div class="prac-strip-nums" id="prac-strip-nums"></div>
+      <button class="btn btn-ghost btn-sm" onclick="stepPracticeQuestion(1)">Câu sau <i class="fa-solid fa-chevron-right"></i></button>
+    </div>
+
+    <div class="prac-main-scroll">
+      <div id="prac-result-banner" class="prac-result-banner" style="display:none;"></div>
+      <div class="prac-card glass q-stage-anim" id="prac-question-stage"></div>
+      <div class="prac-card glass" id="prac-essay-stage" style="display:none;"></div>
+
+    </div>
+  </div>
+
+  <!-- PHÒNG KHẢO THÍ NGHIÊM NGẶT -->
+  <div id="exam-modal" class="exam-overlay" style="display:none;">
+    <header class="exam-header">
+      <div class="exam-meta">
+        <span class="chip chip-primary" id="exam-room-badge">EXAM</span>
+        <strong id="exam-active-title">Đang thi...</strong>
+      </div>
+      <div class="exam-controls">
+        <span class="q-cur-pill">
+          <i class="fa-solid fa-stopwatch"></i> Câu này: <strong id="exam-cur-q-timer">00:00</strong>
+        </span>
+        <div class="violation-pill">
+          <i class="fa-solid fa-shield-exclamation"></i> Vi phạm: <span id="exam-viol-count">0</span>/<span id="exam-viol-max">3</span>
+        </div>
+        <div class="timer-pill" id="exam-timer">
+          <i class="fa-regular fa-clock"></i> <span id="exam-time-text">00:00</span>
+        </div>
+        <button class="icon-btn" onclick="adjustExamFont(-1)">A-</button>
+        <button class="icon-btn" onclick="adjustExamFont(1)">A+</button>
+        <button class="btn btn-danger btn-sm" onclick="confirmSubmitExam(false)">
+          <i class="fa-solid fa-paper-plane"></i> Nộp bài
+        </button>
+      </div>
+    </header>
+
+    <div class="exam-body">
+      <div class="exam-questions-pane" id="exam-questions-pane"></div>
+      <aside class="exam-palette-pane">
+        <div class="palette-head">
+          <strong>Danh sách câu</strong>
+          <span id="exam-progress-text">0/0</span>
+        </div>
+        <div class="progress-bar"><div class="progress-fill" id="exam-progress-fill"></div></div>
+        <div class="palette-sections" id="exam-palette-grid"></div>
+        <div class="palette-legend">
+          <span><i class="lg-dot active"></i> Đang làm</span>
+          <span><i class="lg-dot done"></i> Đã chọn</span>
+          <span><i class="lg-dot flag"></i> Xem lại</span>
+        </div>
+      </aside>
+    </div>
+
+    <div id="anticheat-lock" class="anticheat-lock" style="display:none;">
+      <div class="lock-card">
+        <div class="lock-icon"><i class="fa-solid fa-triangle-exclamation"></i></div>
+        <h2 id="anticheat-title">CẢNH BÁO VI PHẠM!</h2>
+        <p id="anticheat-reason"></p>
+        <p class="lock-counter">Vi phạm: <strong id="lock-viol-display">1/3</strong></p>
+        <button class="btn btn-primary" id="anticheat-action-btn" onclick="resumeExamFullscreen()">
+          <i class="fa-solid fa-expand"></i> Quay lại phòng thi
+        </button>
+      </div>
+    </div>
+  </div>
+
+
+  <!-- GIAO DIỆN XEM LẠI BÀI KHẢO THÍ / LỊCH SỬ CHI TIẾT (TƯƠNG TỰ LUYỆN ĐỀ + LỜI GIẢI CHI TIẾT) -->
+  <div id="exam-review-overlay" class="exam-overlay" style="display:none; z-index:9995;">
+    <header class="exam-header">
+      <div class="exam-meta">
+        <span class="chip chip-primary" id="rev-mode-badge">KHẢO THÍ</span>
+        <strong id="rev-active-title">Xem lại bài làm</strong>
+      </div>
+      <div class="exam-controls">
+        <span class="chip chip-success" id="rev-score-pill" style="font-size:13px;padding:6px 12px;">Điểm: 0</span>
+        <span class="chip chip-primary" id="rev-summary-pill" style="font-size:12.5px;padding:6px 11px;">Đúng 0/0</span>
+        <button class="icon-btn" onclick="adjustExamFont(-1)" title="Giảm cỡ chữ">A-</button>
+        <button class="icon-btn" onclick="adjustExamFont(1)" title="Tăng cỡ chữ">A+</button>
+        <button class="btn btn-danger btn-sm" onclick="closeReviewOverlay()">
+          <i class="fa-solid fa-xmark"></i> Đóng xem lại
+        </button>
+      </div>
+    </header>
+
+    <div class="exam-body">
+      <div class="exam-questions-pane" id="rev-questions-pane"></div>
+      <aside class="exam-palette-pane">
+        <div class="palette-head">
+          <strong>Chi tiết các phần</strong>
+          <span id="rev-progress-text">0/0</span>
+        </div>
+        <div class="palette-sections" id="rev-palette-grid"></div>
+        <div class="palette-legend">
+          <span><i class="lg-dot rev-ok"></i> Đúng</span>
+          <span><i class="lg-dot rev-bad"></i> Sai</span>
+          <span><i class="lg-dot rev-essay"></i> Tự luận</span>
+        </div>
+      </aside>
+    </div>
+  </div>
+
+    <!-- MODAL THÔNG BÁO TỰ ĐỘNG HIỆN KHI VÀO WEB (CHỈ TẮT KHI BẤM ĐÃ ĐỌC) -->
+  <div id="auto-notif-modal" class="modal-backdrop auto-notif-backdrop" style="display:none;">
+    <div class="modal-card modal-lg glass auto-notif-card">
+      <div class="modal-head auto-notif-head">
+        <h3 id="auto-notif-title"><i class="fa-solid fa-bell"></i> Thông báo mới</h3>
+        <span class="chip chip-danger" id="auto-notif-count-chip">1 chưa đọc</span>
+      </div>
+      <div id="auto-notif-body" class="auto-notif-body"></div>
+      <div class="auto-notif-footer">
+        <span class="muted" style="font-size:12px;"><i class="fa-solid fa-circle-info"></i> Bấm <strong>Đã đọc</strong> để xác nhận và đóng thông báo.</span>
+        <button type="button" class="btn btn-primary" id="auto-notif-read-all-btn" onclick="acknowledgeAllAutoNotifs()">
+          <i class="fa-solid fa-check-double"></i> Đã đọc tất cả
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- MODAL KẾT QUẢ / XEM LẠI CHI TIẾT TỪNG CÂU / PHÂN QUYỀN -->
+  <div id="result-modal" class="modal-backdrop" style="display:none;">
+    <div class="modal-card modal-lg glass">
+      <div class="modal-head">
+        <h3 id="result-modal-title"><i class="fa-solid fa-award"></i> Kết quả</h3>
+        <button class="icon-btn" onclick="closeModal('result-modal')"><i class="fa-solid fa-xmark"></i></button>
+      </div>
+      <div id="result-modal-body"></div>
+    </div>
+  </div>
+
+  <!-- MODAL ĐĂNG NHẬP / ĐĂNG KÝ -->
+  <div id="auth-modal" class="modal-backdrop" style="display:none;">
+    <div class="modal-card glass">
+      <div class="modal-head">
+        <h3><i class="fa-solid fa-user-shield"></i> Origin Math</h3>
+        <button class="icon-btn" onclick="closeModal('auth-modal')"><i class="fa-solid fa-xmark"></i></button>
+      </div>
+      <p class="muted" style="margin-bottom:12px;font-size:12.5px;">Đăng nhập bằng tài khoản được Quản trị viên cấp.</p>
+      <form id="auth-form" onsubmit="handleAuthSubmit(event)">
+        <div class="field reg-only" style="display:none;">
+          <label>Họ và tên</label>
+          <input type="text" id="reg-fullname" placeholder="Nhập họ tên..." />
+        </div>
+        <div class="field">
+          <label>Tên người dùng</label>
+          <input type="text" id="auth-username" required placeholder="Nhập tên đăng nhập..." oninput="validateUsernameField(this, 'auth-user-hint')" />
+          <small id="auth-user-hint" class="field-hint"></small>
+        </div>
+        <div class="form-grid reg-only" style="display:none; margin-bottom:0;">
+          <div class="field">
+            <label>Lớp</label>
+            <select id="reg-grade">
+              <option value="10">Lớp 10</option>
+              <option value="11">Lớp 11</option>
+              <option value="12" selected>Lớp 12</option>
+            </select>
+          </div>
+          <div class="field">
+            <label>Giới tính</label>
+            <select id="reg-gender">
+              <option value="Nam">Nam</option>
+              <option value="Nữ">Nữ</option>
+            </select>
+          </div>
+        </div>
+        <div class="field reg-only" style="display:none;">
+          <label>Ngày sinh</label>
+          <input type="date" id="reg-dob" />
+        </div>
+        <div class="field">
+          <label>Mật khẩu</label>
+          <input type="password" id="auth-password" required placeholder="••••••••" />
+        </div>
+        <button type="submit" class="btn btn-primary btn-block" id="auth-submit-btn">Đăng nhập</button>
+      </form>
+    </div>
+  </div>
+
+  <!-- NGĂN KÉO CÁ NHÂN HÓA -->
+  <aside id="theme-drawer" class="theme-drawer glass">
+    <div class="modal-head">
+      <h3><i class="fa-solid fa-sliders"></i> Cá nhân hóa</h3>
+      <button class="icon-btn" onclick="toggleThemeDrawer()"><i class="fa-solid fa-xmark"></i></button>
+    </div>
+
+    <div class="drawer-section holiday-drawer-box">
+      <label class="drawer-label">Giao diện Lễ hội</label>
+      <label class="toggle-line">
+        <input type="checkbox" id="pref-holiday-auto" checked onchange="toggleHolidayAuto()" /> Tự động theo ngày lễ
+      </label>
+      <div id="holiday-active-note" class="muted" style="margin:6px 0 8px;font-size:12px;"></div>
+      <select id="pref-holiday-preview" class="input-sm" style="width:100%;" onchange="setHolidayPreview(this.value)">
+        <option value="auto">Tự động</option>
+        <option value="none">Tắt lễ hội</option>
+        <option value="tet">Tết Nguyên Đán</option>
+        <option value="newyear">Tết Dương Lịch</option>
+        <option value="valentine">Valentine 14/02</option>
+        <option value="women83">Quốc tế Phụ nữ 08/03</option>
+        <option value="hungkings">Giỗ Tổ Hùng Vương</option>
+        <option value="liberation">30/04 & 01/05</option>
+        <option value="nationalday">Quốc khánh 02/09</option>
+        <option value="midautumn">Trung Thu</option>
+        <option value="women2010">Phụ nữ VN 20/10</option>
+        <option value="halloween">Halloween 31/10</option>
+        <option value="teachers">Nhà giáo VN 20/11</option>
+        <option value="christmas">Giáng Sinh 25/12</option>
+      </select>
+    </div>
+
+    <div class="drawer-section">
+      <label class="drawer-label">Chế độ</label>
+      <div class="mode-switch-row">
+        <button class="pill" onclick="setDarkMode(false)"><i class="fa-solid fa-sun"></i> Sáng</button>
+        <button class="pill" onclick="setDarkMode(true)"><i class="fa-solid fa-moon"></i> Tối</button>
+      </div>
+    </div>
+
+    <div class="drawer-section">
+      <label class="drawer-label">Màu chủ đạo</label>
+      <div class="swatch-row">
+        <button class="swatch" style="background:#4f46e5" onclick="setAccent('indigo')" title="Chàm"></button>
+        <button class="swatch" style="background:#059669" onclick="setAccent('emerald')" title="Ngọc"></button>
+        <button class="swatch" style="background:#0284c7" onclick="setAccent('sky')" title="Xanh trời"></button>
+        <button class="swatch" style="background:#ec4899" onclick="setAccent('pink')" title="Hồng"></button>
+        <button class="swatch" style="background:#e11d48" onclick="setAccent('rose')" title="Đỏ hồng"></button>
+        <button class="swatch" style="background:#d97706" onclick="setAccent('amber')" title="Vàng cam"></button>
+        <button class="swatch" style="background:#7c3aed" onclick="setAccent('violet')" title="Tím"></button>
+      </div>
+    </div>
+
+    <div class="drawer-section">
+      <label class="drawer-label">Hình nền</label>
+      <div class="bg-preset-grid">
+        <button class="bg-preset" onclick="setBgPreset('clean')">Tối giản</button>
+        <button class="bg-preset" onclick="setBgPreset('grid')">Lưới Toán</button>
+        <button class="bg-preset" onclick="setBgPreset('dots')">Chấm bi</button>
+        <button class="bg-preset" onclick="setBgPreset('aurora')">Cực quang</button>
+        <button class="bg-preset" onclick="setBgPreset('sunset')">Hoàng hôn</button>
+        <button class="bg-preset" onclick="document.getElementById('custom-bg-upload').click()">Ảnh cá nhân</button>
+      </div>
+      <input type="file" id="custom-bg-upload" accept="image/*" hidden onchange="handleCustomBgUpload(event)" />
+    </div>
+
+    <div class="drawer-section">
+      <label class="drawer-label">Chữ chạy nền</label>
+      <label class="toggle-line"><input type="checkbox" id="pref-marquee-on" onchange="updateMarqueePrefs()" /> Bật chữ chạy nền</label>
+      <input type="text" id="pref-marquee-text" class="input-sm" style="width:100%;margin-top:8px;" placeholder="ORIGIN MATH" oninput="updateMarqueePrefs()" />
+      <input type="range" class="om-slider" id="pref-marquee-opacity" min="2" max="22" value="7" oninput="updateMarqueePrefs()" style="width:100%;margin-top:10px;" />
+    </div>
+
+    <div class="drawer-section">
+      <label class="drawer-label">Độ mờ kính: <span id="blur-val">14px</span></label>
+      <input type="range" class="om-slider" id="pref-blur-slider" min="0" max="26" value="14" oninput="setGlassBlur(this.value)" onchange="setGlassBlur(this.value)" style="width:100%;" />
+    </div>
+  </aside>
+
+<footer class="om-full-footer">
+    <div class="om-full-footer-inner">
+      <div class="om-footer-left-block">
+        <div class="om-footer-brand"><span class="om-f-blue">ORIGIN</span><span class="om-f-white">MATH</span></div>
+        <div class="om-footer-tagline">ORIGIN MATH – NỀN TẢNG LUYỆN THI & KHẢO THÍ TOÁN THPT</div>
+        <div class="om-footer-motto">TƯ DUY SÂU • BẢN CHẤT CHUẨN • CHINH PHỤC MỌI KỲ THI</div>
+        <p class="om-footer-desc">Đồng hành cùng học sinh trên con đường chinh phục tri thức Toán học!</p>
+      </div>
+      <div class="om-footer-copy">Sản phẩm này thuộc bản quyền của <span class="om-copyright-owner">Nguyễn Phúc Nguyên</span></div>
+    </div>
+  </footer>
+
+  <div id="toast-container" class="toast-container"></div>
+  <script src="app.js?v=31"></script>
+</body>
+</html>
